@@ -17,10 +17,12 @@ Point it at a Git repository or a local folder. It indexes Java code, Markdown d
 
 - **Index any repo:** a public Git URL (shallow clone) or a local folder. Indexing runs in the background and the UI shows live progress.
 - **Structure-aware chunking:** Java is split by class and method using an AST, Markdown by heading, and OpenAPI specs by endpoint and schema.
-- **Cited answers:** every answer lists its sources with file path, line range, symbol and similarity score. Click a source to see the snippet.
+- **Streaming answers:** tokens appear as they are generated over server-sent events, the sources are shown before the first token, and a stop button cancels generation.
+- **Cited answers:** every answer lists its sources with file path, line range, symbol and similarity score. Citations like `[2]` are clickable and open the snippet with line numbers, plus an "Open on GitHub/GitLab" link to the exact lines.
 - **Layered guardrails:** off-topic questions ("What is the capital of Turkey?") are rejected instead of being answered from the model's general knowledge.
 - **Scoped search:** ask across all repositories or just one.
 - **Versioned prompts:** prompts are files, and every answer reports which prompt version produced it.
+- **Comfortable UI:** light and dark themes, chat history kept in the browser, copy buttons for answers and code blocks, retry, and live indexing progress.
 
 ## How it works
 
@@ -136,6 +138,7 @@ All settings are in [`backend/src/main/resources/application.properties`](backen
 | `POST` | `/api/sources/{id}/reindex` | Re-index a repository |
 | `DELETE` | `/api/sources/{id}` | Remove a repository and its chunks |
 | `POST` | `/api/chat` | `{"question": "...", "sourceId": 1}`, where `sourceId` is optional |
+| `POST` | `/api/chat/stream` | Same body; server-sent events `meta` (sources), `token` (`{"text": "..."}`) and `done` (`{"latencyMs": ...}`) |
 
 Example response from `POST /api/chat`:
 
@@ -186,6 +189,6 @@ Unit tests cover the chunkers: Java outline and method splitting with exact line
 
 - [ ] Evaluation set (question → expected file) with retrieval hit rate measured in CI
 - [ ] Hybrid search: vector + PostgreSQL full-text search, then re-ranking
-- [ ] Streaming answers
+- [x] Streaming answers
 - [ ] Observability dashboard (latency, token usage, guard rejections) using Micrometer and Spring AI observations
 - [ ] Azure OpenAI profile, Docker image, deployment to AKS with a GitLab CI pipeline

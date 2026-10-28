@@ -51,4 +51,54 @@ export const api = {
   deleteSource: (id: number) => request<void>(`/api/sources/${id}`, { method: 'DELETE' }),
   ask: (question: string, sourceId: number | null) =>
     request<ChatAnswer>('/api/chat', { method: 'POST', body: JSON.stringify({ question, sourceId }) }),
+  askStream,
+}
+
+export interface StreamHandlers {
+  onMeta: (meta: { sources: SourceRef[]; grounded: boolean; promptVersion: string }) => void
+  onToken: (text: string) => void
+  onDone: (latencyMs: number) => void
+}
+
+/** POST /api/chat/stream and parse the server-sent events (EventSource only supports GET). */
+async function askStream(question: string, sourceId: number | null, handlers: StreamHandlers, signal: AbortSignal) {
+  const response = await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ question, sourceId }),
+    signal,
+  })
+  if (!response.ok || !response.body) {
+    const body = await response.json().catch(() => null)
+    throw new Error(body?.detail ?? body?.message ?? `Request failed (${response.status})`)
+  }
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  let finished = false
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += value.replace(/\r/g, '')
+    let end
+    while ((end = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      let event = 'message'
+      const data: string[] = []
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim()
+        else if (line.startsWith('data:')) data.push(line.slice(5))
+      }
+      if (data.length === 0) continue
+      const payload = JSON.parse(data.join('\n'))
+      if (event === 'meta') handlers.onMeta(payload)
+      else if (event === 'token') handlers.onToken(payload.text)
+      else if (event === 'done') {
+        finished = true
+        handlers.onDone(payload.latencyMs)
+      }
+    }
+  }
+  if (!finished) throw new Error('The answer was interrupted. Is the backend still running?')
 }

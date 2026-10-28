@@ -1,14 +1,18 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api, type RepoSource } from '../api'
+import { timeAgo } from '../format'
+import { MoonIcon, RefreshIcon, RepoIcon, SunIcon, TrashIcon } from './icons'
 
 interface Props {
   sources: RepoSource[]
   selectedId: number | null
   onSelect: (id: number | null) => void
   onChanged: () => void
+  theme: 'light' | 'dark'
+  onToggleTheme: () => void
 }
 
-export function SourcesPanel({ sources, selectedId, onSelect, onChanged }: Props) {
+export function SourcesPanel({ sources, selectedId, onSelect, onChanged, theme, onToggleTheme }: Props) {
   const [location, setLocation] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -30,15 +34,18 @@ export function SourcesPanel({ sources, selectedId, onSelect, onChanged }: Props
     event.preventDefault()
     if (!location.trim()) return
     run(async () => {
-      await api.addSource(location.trim())
+      const source = await api.addSource(location.trim())
       setLocation('')
+      onSelect(source.id)
     })
   }
+
+  const totalChunks = sources.reduce((sum, s) => sum + s.chunkCount, 0)
 
   return (
     <aside className="sidebar">
       <header className="brand">
-        <span className="brand-mark">{'</>'}</span>
+        <img className="brand-logo" src="/favicon.svg" alt="" />
         <div>
           <h1>Codebase Assistant</h1>
           <p>Ask questions about your code</p>
@@ -47,57 +54,113 @@ export function SourcesPanel({ sources, selectedId, onSelect, onChanged }: Props
 
       <form className="add-form" onSubmit={add}>
         <label htmlFor="location">Add a repository</label>
-        <input
-          id="location"
-          value={location}
-          onChange={(e) => setLocation(e.target.value)}
-          placeholder="https://github.com/… or C:\path\to\project"
-        />
-        <button type="submit" disabled={busy || !location.trim()}>
-          Index
-        </button>
+        <div className="add-row">
+          <input
+            id="location"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            placeholder="Git URL or local folder"
+            title="e.g. https://github.com/spring-projects/spring-petclinic.git or C:\path\to\project"
+          />
+          <button type="submit" disabled={busy || !location.trim()}>
+            Index
+          </button>
+        </div>
         {error && <p className="error">{error}</p>}
       </form>
 
       <nav className="source-list">
-        <button
-          className={`source-item ${selectedId === null ? 'selected' : ''}`}
-          onClick={() => onSelect(null)}
-        >
+        <span className="section-label">Repositories</span>
+        <button className={`source-item all ${selectedId === null ? 'selected' : ''}`} onClick={() => onSelect(null)}>
+          <RepoIcon />
           <span className="source-name">All repositories</span>
+          <span className="count">{totalChunks.toLocaleString()} chunks</span>
         </button>
         {sources.map((source) => (
-          <div key={source.id} className={`source-item ${selectedId === source.id ? 'selected' : ''}`}>
-            <button className="source-select" onClick={() => onSelect(source.id)} title={source.location}>
-              <span className="source-name">{source.name}</span>
-              <span className={`badge badge-${source.status.toLowerCase()}`}>{source.status}</span>
-              <span className="source-meta">
-                {source.fileCount} files · {source.chunkCount} chunks
-              </span>
-              {source.error && <span className="error">{source.error}</span>}
-            </button>
-            <div className="source-actions">
-              <button
-                onClick={() => run(() => api.reindex(source.id))}
-                disabled={busy || source.status === 'INDEXING'}
-              >
-                Re-index
-              </button>
-              <button
-                onClick={() =>
-                  run(async () => {
-                    await api.deleteSource(source.id)
-                    if (selectedId === source.id) onSelect(null)
-                  })
-                }
-                disabled={busy || source.status === 'INDEXING'}
-              >
-                Remove
-              </button>
-            </div>
-          </div>
+          <SourceCard
+            key={source.id}
+            source={source}
+            selected={selectedId === source.id}
+            disabled={busy}
+            onSelect={() => onSelect(source.id)}
+            onReindex={() => run(() => api.reindex(source.id))}
+            onRemove={() =>
+              run(async () => {
+                await api.deleteSource(source.id)
+                if (selectedId === source.id) onSelect(null)
+              })
+            }
+          />
         ))}
+        {sources.length === 0 && <p className="muted-note">No repositories yet.</p>}
       </nav>
+
+      <footer className="sidebar-footer">
+        <span className="local-badge">
+          <span className="pulse" /> Local LLM · Ollama
+        </span>
+        <button
+          className="icon-button"
+          onClick={onToggleTheme}
+          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        >
+          {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+        </button>
+      </footer>
     </aside>
+  )
+}
+
+interface CardProps {
+  source: RepoSource
+  selected: boolean
+  disabled: boolean
+  onSelect: () => void
+  onReindex: () => void
+  onRemove: () => void
+}
+
+function SourceCard({ source, selected, disabled, onSelect, onReindex, onRemove }: CardProps) {
+  // Removing deletes all chunks, so it takes a second click within a few seconds
+  const [confirming, setConfirming] = useState(false)
+  useEffect(() => {
+    if (!confirming) return
+    const timer = setTimeout(() => setConfirming(false), 3000)
+    return () => clearTimeout(timer)
+  }, [confirming])
+
+  const working = source.status === 'INDEXING' || source.status === 'PENDING'
+  const indexed = timeAgo(source.indexedAt)
+
+  return (
+    <div className={`source-item ${selected ? 'selected' : ''}`}>
+      <button className="source-select" onClick={onSelect} title={source.location}>
+        <span className={`status-dot status-${source.status.toLowerCase()}`} title={source.status} />
+        <span className="source-name">{source.name}</span>
+        <span className="source-meta">
+          {working
+            ? `Indexing… ${source.fileCount} files · ${source.chunkCount} chunks`
+            : source.status === 'FAILED'
+              ? 'Indexing failed'
+              : `${source.fileCount} files · ${source.chunkCount} chunks${indexed ? ` · ${indexed}` : ''}`}
+        </span>
+      </button>
+      {working && <div className="progress" />}
+      {source.error && <span className="error">{source.error}</span>}
+      <div className="source-actions">
+        <button className="icon-button" onClick={onReindex} disabled={disabled || working} title="Re-index">
+          <RefreshIcon />
+        </button>
+        <button
+          className={`icon-button ${confirming ? 'danger' : ''}`}
+          onClick={() => (confirming ? onRemove() : setConfirming(true))}
+          disabled={disabled || working}
+          title="Remove repository"
+        >
+          <TrashIcon />
+          {confirming && <span>Remove?</span>}
+        </button>
+      </div>
+    </div>
   )
 }

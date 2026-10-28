@@ -17,6 +17,7 @@ import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 
 /**
  * The "answering" half of RAG: question -> similar chunks (retrieval) -> prompt with context -> LLM.
@@ -69,9 +70,37 @@ public class ChatService {
 		this.similarityThreshold = similarityThreshold;
 	}
 
+	/** Sources are known before generation starts, so the UI can show them while the tokens arrive. */
+	public record AnswerStream(List<SourceRef> sources, boolean grounded, String promptVersion, Flux<String> tokens) {
+	}
+
 	public ChatAnswer ask(ChatRequest request) {
 		long started = System.currentTimeMillis();
+		List<Document> documents = relevantDocuments(request);
+		if (documents.isEmpty()) {
+			return new ChatAnswer(NOT_FOUND, List.of(), false, promptVersion, System.currentTimeMillis() - started);
+		}
 
+		String answer = generation(request.question(), documents).call().content();
+
+		long latency = System.currentTimeMillis() - started;
+		log.info("Answered with {} chunks (best score={}) in {} ms", documents.size(),
+				String.format("%.3f", documents.get(0).getScore()), latency);
+		return new ChatAnswer(answer, toSourceRefs(documents), true, promptVersion, latency);
+	}
+
+	/** Same pipeline as {@link #ask}, but the answer is streamed token by token. */
+	public AnswerStream askStream(ChatRequest request) {
+		List<Document> documents = relevantDocuments(request);
+		if (documents.isEmpty()) {
+			return new AnswerStream(List.of(), false, promptVersion, Flux.just(NOT_FOUND));
+		}
+		return new AnswerStream(toSourceRefs(documents), true, promptVersion,
+				generation(request.question(), documents).stream().content());
+	}
+
+	/** Retrieval plus the two guardrails. An empty list means: don't let the model answer. */
+	private List<Document> relevantDocuments(ChatRequest request) {
 		// 1. Retrieval: the question is embedded and compared with every stored chunk
 		SearchRequest.Builder search = SearchRequest.builder()
 			.query(request.question())
@@ -85,27 +114,21 @@ public class ChatService {
 		// 2. Guardrail: nothing relevant found -> don't let the model guess
 		if (documents.isEmpty()) {
 			log.info("No context found (question length={})", request.question().length());
-			return new ChatAnswer(NOT_FOUND, List.of(), false, promptVersion, System.currentTimeMillis() - started);
+			return List.of();
 		}
 
 		// 3. Guardrail: similarity is not relevance. A Turkish question about anything is "similar" to a
 		// Turkish translation file, so a cheap one-word classification decides if the question is about code.
 		if (!isAboutCode(request.question(), documents)) {
 			log.info("Rejected off-topic question (question length={})", request.question().length());
-			return new ChatAnswer(NOT_FOUND, List.of(), false, promptVersion, System.currentTimeMillis() - started);
+			return List.of();
 		}
+		return documents;
+	}
 
-		// 4. Generation: the model only sees the question plus the numbered snippets
-		String answer = chatClient.prompt()
-			.system(systemPrompt)
-			.user(userMessage(request.question(), documents))
-			.call()
-			.content();
-
-		long latency = System.currentTimeMillis() - started;
-		log.info("Answered with {} chunks (best score={}) in {} ms", documents.size(),
-				String.format("%.3f", documents.get(0).getScore()), latency);
-		return new ChatAnswer(answer, toSourceRefs(documents), true, promptVersion, latency);
+	/** 4. Generation: the model only sees the question plus the numbered snippets. */
+	private ChatClient.ChatClientRequestSpec generation(String question, List<Document> documents) {
+		return chatClient.prompt().system(systemPrompt).user(userMessage(question, documents));
 	}
 
 	/** The file paths that were found tell the model what the project is about (e.g. "vet/VetController.java"). */
