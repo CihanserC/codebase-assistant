@@ -16,6 +16,8 @@ RUN useradd --system --create-home app
 COPY --from=build /build/app.jar app.jar
 USER app
 EXPOSE 8080
-HEALTHCHECK --interval=10s --timeout=3s --start-period=90s --retries=12 \
+# The first start downloads the models (~2.2 GB) before the application is up, which can take a long while: until
+# then the container is "starting", not "unhealthy"
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20m --retries=6 \
   CMD curl -fsS http://localhost:8080/actuator/health || exit 1
 ENTRYPOINT ["java", "-jar", "app.jar"]
