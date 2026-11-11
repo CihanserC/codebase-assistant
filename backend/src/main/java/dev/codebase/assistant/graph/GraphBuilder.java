@@ -1,9 +1,14 @@
 package dev.codebase.assistant.graph;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 import dev.codebase.assistant.graph.JavaGraphExtractor.TypeInfo;
 
@@ -27,16 +32,33 @@ public class GraphBuilder {
 
 	private final Map<String, TypeInfo> types = new LinkedHashMap<>();
 
+	private Map<String, String> suffixes = Map.of();
+
 	public void add(List<TypeInfo> fileTypes) {
 		fileTypes.forEach(type -> types.putIfAbsent(type.fqn(), type));
 	}
 
+	/** Folders that only hold tests, in the common layouts of the supported languages. */
+	private static final Set<String> TEST_FOLDERS = Set.of("test", "tests", "__tests__", "spec", "specs", "e2e");
+
+	/** FooTest.java, FooTests.cs, test_foo.py, foo_test.py, foo.test.ts, foo.spec.tsx */
+	private static final Pattern TEST_FILE = Pattern.compile(
+			"(?:test_.*|.*_test|.*\\.(?:test|spec)|.*[a-z0-9](?:Test|Tests|Spec))\\.\\w+");
+
 	/** Test sources are hidden from the graph by default: they use everything and would clutter it. */
 	static boolean isTestPath(String path) {
-		return path.startsWith("src/test/") || path.contains("/src/test/");
+		String normalized = path.replace('\\', '/');
+		String[] segments = normalized.split("/");
+		for (int i = 0; i < segments.length - 1; i++) {
+			if (TEST_FOLDERS.contains(segments[i].toLowerCase(Locale.ROOT))) {
+				return true;
+			}
+		}
+		return TEST_FILE.matcher(segments[segments.length - 1]).matches();
 	}
 
 	public Graph build() {
+		suffixes = suffixIndex(types.keySet());
 		List<Node> nodes = new ArrayList<>();
 		Map<String, Edge> edges = new LinkedHashMap<>();
 		for (TypeInfo type : types.values()) {
@@ -67,17 +89,51 @@ public class GraphBuilder {
 		String first = dot < 0 ? rawName : rawName.substring(0, dot);
 		String rest = dot < 0 ? "" : rawName.substring(dot);
 
-		List<String> candidates = new ArrayList<>();
-		String imported = from.imports().single().get(first);
-		if (imported != null) {
-			candidates.add(imported + rest);
+		// An import may point to several names, separated by "|": the extractors of languages whose imports name a
+		// file rather than a type cannot tell whether "./x" holds a class, or is a module of functions
+		List<String> imported = new ArrayList<>();
+		String importedNames = from.imports().single().get(first);
+		if (importedNames != null) {
+			for (String name : importedNames.split("\\|")) {
+				imported.add(name + rest);
+			}
 		}
+
+		List<String> candidates = new ArrayList<>(imported);
 		candidates.add(from.fqn() + "." + rawName); // a type nested in this one
 		from.enclosingFqns().forEach(outer -> candidates.add(outer + "." + rawName));
 		candidates.add(from.packageName().isEmpty() ? rawName : from.packageName() + "." + rawName);
 		from.imports().wildcards().forEach(pkg -> candidates.add(pkg + "." + rawName));
 
-		return candidates.stream().filter(types::containsKey).findFirst().orElse(null);
+		return candidates.stream().filter(types::containsKey).findFirst().orElseGet(() -> viaSuffix(imported));
+	}
+
+	/**
+	 * Imports through a path alias or a base folder ("components/Button" for src/components/Button.tsx) name only the
+	 * end of the type's name: accepted when exactly one type ends with it.
+	 */
+	private String viaSuffix(List<String> imported) {
+		for (String candidate : imported) {
+			if (candidate.indexOf('.') < 0) {
+				continue; // a single name would match far too much
+			}
+			String found = suffixes.get(candidate);
+			if (found != null && !found.isEmpty()) {
+				return found;
+			}
+		}
+		return null;
+	}
+
+	/** Every name that a qualified name ends with, to the qualified name: "" when two names end alike. */
+	private static Map<String, String> suffixIndex(Collection<String> names) {
+		Map<String, String> index = new HashMap<>();
+		for (String name : names) {
+			for (int dot = name.indexOf('.'); dot >= 0; dot = name.indexOf('.', dot + 1)) {
+				index.merge(name.substring(dot + 1), name, (a, b) -> "");
+			}
+		}
+		return index;
 	}
 
 }

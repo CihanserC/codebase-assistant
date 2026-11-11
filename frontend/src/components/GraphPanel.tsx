@@ -116,7 +116,8 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
   const view = fetched && fetched.mode === dataMode.toUpperCase() ? fetched : null
   // The graph is built at the start of indexing: while it is still empty, retry on every progress update
   const retry = working && (!view || view.nodes.length === 0) ? source?.chunkCount : ''
-  const requestKey = `${sourceId}|${dataMode}|${showTests}|${source?.status}|${source?.indexedAt}|${retry}`
+  const [revision, setRevision] = useState(0) // bumped after "Rebuild graph", to fetch the new graph
+  const requestKey = `${sourceId}|${dataMode}|${showTests}|${source?.status}|${source?.indexedAt}|${retry}|${revision}`
   const loading = sourceId !== undefined && result?.key !== requestKey
   const error = result?.key === requestKey ? result.error : null
 
@@ -402,7 +403,7 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     onKeyDown={onSearchKey}
-                    placeholder={typeMode ? 'Find a class' : 'Find a package'}
+                    placeholder={typeMode ? 'Find a class or file' : 'Find a package'}
                     aria-label="Find in graph" spellCheck={false}
                   />
                 </label>
@@ -455,7 +456,14 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
           </p>
         )}
 
-        <EmptyState source={source} view={view} loading={loading} error={error} working={working} />
+        <EmptyState
+          source={source}
+          view={view}
+          loading={loading}
+          error={error}
+          working={working}
+          onRebuilt={() => setRevision((r) => r + 1)}
+        />
 
         {selected && model && (
           <DetailCard
@@ -609,15 +617,20 @@ function EmptyState({
   loading,
   error,
   working,
+  onRebuilt,
 }: {
   source: RepoSource | undefined
   view: GraphView | null
   loading: boolean
   error: string | null
   working: boolean
+  onRebuilt: () => void
 }) {
+  const [rebuilding, setRebuilding] = useState(false)
+  const [rebuildError, setRebuildError] = useState<string | null>(null)
   let title: string
   let text = ''
+  let canRebuild = false
   if (!source) {
     title = 'Pick a repository'
     text = 'The graph shows one repository at a time. Select one in the sidebar.'
@@ -633,14 +646,36 @@ function EmptyState({
     title = 'Building the graph…'
     text = 'The graph is ready within seconds of indexing starting; the answers take longer.'
   } else {
-    title = 'No Java types found'
+    title = 'No code graph yet'
     text =
-      'The graph currently covers Java code. If this repository has Java files, re-index it: it may have been indexed before the graph existed.'
+      'The graph covers Java, Kotlin, C#, TypeScript, JavaScript and Python. If this repository has such files, it may have been indexed before the graph supported its language. Rebuilding takes a few seconds and keeps everything else.'
+    canRebuild = true
   }
+
+  async function rebuild() {
+    if (!source) return
+    setRebuilding(true)
+    setRebuildError(null)
+    try {
+      await api.rebuildGraph(source.id)
+      onRebuilt()
+    } catch (e) {
+      setRebuildError(e instanceof Error ? e.message : 'Could not rebuild the graph')
+    } finally {
+      setRebuilding(false)
+    }
+  }
+
   return (
     <div className="graph-empty">
       <h2>{title}</h2>
       {text && <p>{text}</p>}
+      {canRebuild && (
+        <button className="ghost-button" onClick={rebuild} disabled={rebuilding}>
+          {rebuilding ? 'Rebuilding…' : 'Rebuild graph'}
+        </button>
+      )}
+      {rebuildError && <p>{rebuildError}</p>}
     </div>
   )
 }
@@ -988,6 +1023,8 @@ function stylesheet(): StylesheetJson {
     { selector: 'node[kind="enum"]', style: { shape: 'round-hexagon' } },
     { selector: 'node[kind="record"]', style: { shape: 'round-diamond' } },
     { selector: 'node[kind="annotation"]', style: { shape: 'round-tag' } },
+    // A file without classes: a script, a React component, a set of functions
+    { selector: 'node[kind="module"]', style: { shape: 'cut-rectangle' } },
     {
       selector: 'node[kind="group"]',
       style: {

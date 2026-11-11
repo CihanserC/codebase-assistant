@@ -13,7 +13,8 @@ import java.util.Map;
 import dev.codebase.assistant.graph.GraphBuilder;
 import dev.codebase.assistant.graph.GraphBuilder.Graph;
 import dev.codebase.assistant.graph.GraphRepository;
-import dev.codebase.assistant.graph.JavaGraphExtractor;
+import dev.codebase.assistant.graph.GraphExtractors;
+import org.eclipse.jgit.api.errors.GitAPIException;
 import dev.codebase.assistant.ingestion.RepoLoader.Workspace;
 import dev.codebase.assistant.ingestion.chunking.ChunkingService;
 import dev.codebase.assistant.ingestion.chunking.CodeChunk;
@@ -51,7 +52,7 @@ public class IngestionService {
 
 	private final GraphRepository graphs;
 
-	private final JavaGraphExtractor graphExtractor = new JavaGraphExtractor();
+	private final GraphExtractors graphExtractors = new GraphExtractors();
 
 	private final int maxFiles;
 
@@ -121,24 +122,44 @@ public class IngestionService {
 		}
 	}
 
-	/** A broken graph must not fail the indexing, so errors are only logged. */
-	private void buildGraph(long sourceId, Path root, List<Path> files) {
+	/** What a graph holds, for the response of a rebuild. */
+	public record GraphSummary(int types, int references) {
+	}
+
+	/**
+	 * Builds the code graph again from the files, without touching the chunks and their embeddings (which take
+	 * most of the time of an indexing). For a repository that was indexed before the graph supported its language.
+	 */
+	public GraphSummary rebuildGraph(long sourceId) throws IOException, GitAPIException {
+		RepoSource source = sources.findById(sourceId).orElseThrow();
+		try (Workspace workspace = loader.open(source.location())) {
+			List<Path> files = loader.listFiles(workspace.root(), maxFiles, maxFileBytes);
+			Graph graph = buildGraph(sourceId, workspace.root(), files);
+			return graph == null ? new GraphSummary(0, 0) : new GraphSummary(graph.nodes().size(), graph.edges().size());
+		}
+	}
+
+	/** A broken graph must not fail the indexing, so errors are only logged. Returns null when it failed. */
+	private Graph buildGraph(long sourceId, Path root, List<Path> files) {
 		try {
 			GraphBuilder builder = new GraphBuilder();
 			for (Path file : files) {
-				if (file.getFileName().toString().endsWith(".java")) {
+				String path = relativePath(root, file);
+				if (graphExtractors.supports(path)) {
 					String content = readText(file);
 					if (content != null) {
-						builder.add(graphExtractor.extract(relativePath(root, file), content));
+						builder.add(graphExtractors.extract(path, content));
 					}
 				}
 			}
 			Graph graph = builder.build();
 			graphs.replace(sourceId, graph);
 			log.info("Code graph: {} types, {} edges", graph.nodes().size(), graph.edges().size());
+			return graph;
 		}
 		catch (RuntimeException ex) {
 			log.warn("Building the code graph failed", ex);
+			return null;
 		}
 	}
 

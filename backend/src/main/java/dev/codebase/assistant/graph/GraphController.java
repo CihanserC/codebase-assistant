@@ -3,11 +3,16 @@ package dev.codebase.assistant.graph;
 import java.util.List;
 
 import dev.codebase.assistant.graph.GraphRepository.NodeRow;
+import dev.codebase.assistant.ingestion.IngestionService;
+import dev.codebase.assistant.ingestion.IngestionService.GraphSummary;
+import dev.codebase.assistant.source.RepoSource;
 import dev.codebase.assistant.source.SourceRepository;
+import dev.codebase.assistant.source.SourceStatus;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -33,7 +38,8 @@ public class GraphController {
 
 	/**
 	 * @param id the fully qualified type name, or the package name in package mode ("" is the default package)
-	 * @param kind "package", "class", "interface", "enum", "record" or "annotation"
+	 * @param kind "package", "class", "interface", "enum", "record", "annotation", or "module" for a file without
+	 * types (a script, a set of functions, a component)
 	 * @param size number of types for a package, number of methods for a type
 	 * @param test true for a type under src/test
 	 */
@@ -52,9 +58,31 @@ public class GraphController {
 
 	private final SourceRepository sources;
 
-	public GraphController(GraphRepository graphs, SourceRepository sources) {
+	private final IngestionService ingestion;
+
+	public GraphController(GraphRepository graphs, SourceRepository sources, IngestionService ingestion) {
 		this.graphs = graphs;
 		this.sources = sources;
+		this.ingestion = ingestion;
+	}
+
+	/**
+	 * Builds the graph again from the files, without re-embedding anything: for a repository that was indexed before
+	 * the graph supported its language. Takes seconds (a Git source is cloned again).
+	 */
+	@PostMapping("/rebuild")
+	public GraphSummary rebuild(@PathVariable long id) {
+		RepoSource source = sources.findById(id)
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Source " + id + " not found"));
+		if (source.status() == SourceStatus.INDEXING || source.status() == SourceStatus.PENDING) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "Source is being indexed");
+		}
+		try {
+			return ingestion.rebuildGraph(id);
+		}
+		catch (Exception ex) {
+			throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not read the repository: " + ex.getMessage());
+		}
 	}
 
 	/** Test types (under src/test) are left out unless "tests=true". */

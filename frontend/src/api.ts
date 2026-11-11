@@ -111,6 +111,9 @@ export const api = {
   },
   locate: (sourceId: number, path: string) =>
     request<GraphNode[]>(`/api/sources/${sourceId}/graph/locate?${new URLSearchParams({ path })}`),
+  /** Builds the graph again from the files, without indexing: for a source that predates its language's graph */
+  rebuildGraph: (sourceId: number) =>
+    request<{ types: number; references: number }>(`/api/sources/${sourceId}/graph/rebuild`, { method: 'POST' }),
   askStream,
 }
 

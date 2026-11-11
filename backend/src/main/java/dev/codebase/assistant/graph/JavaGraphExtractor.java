@@ -31,7 +31,7 @@ import com.github.javaparser.ast.type.ClassOrInterfaceType;
  * which other types they use. Names are kept as written in the source; {@link GraphBuilder} resolves them to fully
  * qualified names once every file of the repository is known.
  */
-public class JavaGraphExtractor {
+public class JavaGraphExtractor implements GraphExtractor {
 
 	/** Imports of one file: simple name -> qualified name, plus the packages of wildcard imports. */
 	public record Imports(Map<String, String> single, List<String> wildcards) {
@@ -50,6 +50,12 @@ public class JavaGraphExtractor {
 	private final JavaParser parser = new JavaParser(
 			new ParserConfiguration().setLanguageLevel(LanguageLevel.JAVA_21));
 
+	@Override
+	public boolean supports(String path) {
+		return path.endsWith(".java");
+	}
+
+	@Override
 	public List<TypeInfo> extract(String path, String content) {
 		ParseResult<CompilationUnit> result = parser.parse(content);
 		if (!result.isSuccessful() || result.getResult().isEmpty()) {
