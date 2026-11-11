@@ -1,35 +1,55 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import cytoscape, { type Core, type ElementDefinition, type StylesheetJson } from 'cytoscape'
+import elk from 'cytoscape-elk'
 import fcose from 'cytoscape-fcose'
 import { api, type GraphEdge, type GraphMode, type GraphNode, type GraphView, type RepoSource } from '../api'
 import {
   adjacency,
+  categorize,
+  categoryOf,
   commonPrefix,
+  folderBoxes,
   inspect,
-  packageColors,
   shortPackage,
   typeLabel,
+  type Categories,
   type Depth,
   type Direction,
   type Inspection,
 } from '../graphModel'
 import { fileUrl } from '../format'
-import { ChatIcon, CloseIcon, ExternalIcon, FitIcon, SearchIcon } from './icons'
+import { ChatIcon, CloseIcon, ExternalIcon, FitIcon, LockIcon, ResetIcon, SearchIcon, UnlockIcon } from './icons'
 
 cytoscape.use(fcose)
+cytoscape.use(elk)
 
-/** classes: every type; grouped: every type inside a box per package; packages: one node per package */
+/** classes: every type; grouped: every type inside nested folder boxes; packages: one node per package */
 type Mode = 'classes' | 'grouped' | 'packages'
 const MODES: { mode: Mode; label: string; title: string }[] = [
-  { mode: 'classes', label: 'Classes', title: 'Every class and the references between them, colored by package' },
-  { mode: 'grouped', label: 'By package', title: 'Every class, inside a box per package' },
+  { mode: 'classes', label: 'Classes', title: 'Every class and the references between them, colored by category' },
+  { mode: 'grouped', label: 'By folder', title: 'Every class, inside nested boxes that follow the folder structure' },
   { mode: 'packages', label: 'Packages', title: 'One node per package and the dependencies between packages' },
+]
+
+/** layered: dependencies flow from top to bottom, always the same picture; free: force-directed */
+type Layout = 'layered' | 'free'
+const LAYOUTS: { layout: Layout; label: string; title: string }[] = [
+  { layout: 'layered', label: 'Layered', title: 'Entry points on top, shared code at the bottom' },
+  { layout: 'free', label: 'Free', title: 'Related nodes are pulled together' },
 ]
 
 type EdgeKind = 'extends' | 'implements' | 'uses'
 const EDGE_KINDS: EdgeKind[] = ['extends', 'implements', 'uses']
 
 const MODE_KEY = 'codebase-assistant.graph-mode'
+const LAYOUT_KEY = 'codebase-assistant.graph-layout-kind'
+const POSITIONS_KEY = 'codebase-assistant.graph-positions'
+
+/** The space inside a folder box around its children: the layout leaves exactly this much, and the box is drawn with it. */
+const GROUP_PADDING = 22
+
+/** The layered layout needs seconds beyond this many nodes; the free layout is used instead. */
+const LAYERED_MAX_NODES = 700
 
 function initialMode(): Mode {
   try {
@@ -38,7 +58,41 @@ function initialMode(): Mode {
   } catch {
     // Blocked storage
   }
-  return 'classes'
+  return 'grouped'
+}
+
+function initialLayout(): Layout {
+  try {
+    const saved = localStorage.getItem(LAYOUT_KEY)
+    if (saved === 'layered' || saved === 'free') return saved
+  } catch {
+    // Blocked storage
+  }
+  return 'layered'
+}
+
+type Positions = Record<string, [number, number]>
+
+/** Positions a user moved nodes to, per repository, mode and layout. */
+const positionsKey = (sourceId: number | undefined, mode: Mode, layout: Layout) =>
+  `${POSITIONS_KEY}:${sourceId}:${mode}:${layout}`
+
+function loadPositions(key: string): Positions | null {
+  try {
+    const text = localStorage.getItem(key)
+    return text ? (JSON.parse(text) as Positions) : null
+  } catch {
+    return null
+  }
+}
+
+function savePositions(key: string, positions: Positions | null) {
+  try {
+    if (positions) localStorage.setItem(key, JSON.stringify(positions))
+    else localStorage.removeItem(key)
+  } catch {
+    // Not critical: the layout is just not remembered
+  }
 }
 
 /**
@@ -92,13 +146,26 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
   const [direction, setDirection] = useState<Direction>('both')
   const [depth, setDepth] = useState<Depth>(1)
   const [isolate, setIsolate] = useState(false)
-  const [legendPackage, setLegendPackage] = useState<string | null>(null)
+  const [legendPackage, setLegendPackage] = useState<string | null>(null) // the category highlighted from the legend
+  const [layoutChoice, setLayoutChoice] = useState<Layout>(initialLayout)
+  /**
+   * The folder boxes only make sense in the layered picture (a force layout lets them overlap), and a flat graph of
+   * every class is a tangle when layered: only the package overview offers the choice.
+   */
+  const layout: Layout = mode === 'grouped' ? 'layered' : mode === 'classes' ? 'free' : layoutChoice
+  /** Locked (false): nodes cannot be moved by accident. Unlocked: they can be dragged, and the positions are kept. */
+  const [editMode, setEditMode] = useState(false)
+  const [layoutRevision, setLayoutRevision] = useState(0) // bumped by "Reset layout"
   const container = useRef<HTMLDivElement>(null)
   const cy = useRef<Core | null>(null)
   /** Selected and zoomed to once the next layout is done (e.g. a package opened from the package view) */
   const pendingFocus = useRef<string | null>(null)
   /** Node positions before "hide everything else", restored afterwards */
   const savedPositions = useRef<Map<string, cytoscape.Position> | null>(null)
+  /** No hover highlight while a node or a legend entry is selected: that highlight is the stronger one */
+  const hoverBlocked = useRef(false)
+  /** Saves the positions of the nodes; replaced whenever the repository, the mode or the layout changes */
+  const persistPositions = useRef<() => void>(() => {})
 
   useEffect(() => {
     try {
@@ -137,8 +204,8 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
 
   const packages = useMemo(() => (view?.nodes ?? []).map((n) => n.packageName), [view])
   const prefix = useMemo(() => commonPrefix([...new Set(packages)]), [packages])
-  const colors = useMemo(() => packageColors(packages), [packages])
-  const model = useMemo(() => (view ? buildModel(view, mode, prefix, colors) : null), [view, mode, prefix, colors])
+  const categories = useMemo(() => categorize(packages, prefix), [packages, prefix])
+  const model = useMemo(() => (view ? buildModel(view, mode, prefix, categories) : null), [view, mode, prefix, categories])
   const adj = useMemo(() => adjacency(view?.edges ?? [], hiddenKinds), [view, hiddenKinds])
 
   const selected = selectedId ? model?.items.get(selectedId) : undefined
@@ -173,10 +240,38 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
   // Create the Cytoscape instance once
   useEffect(() => {
     if (!container.current) return
-    const instance = cytoscape({ container: container.current, style: stylesheet(), minZoom: 0.05, maxZoom: 3 })
+    // Dragging the empty background does not pan (that moved the graph by accident): the right or middle mouse
+    // button pans. Touch screens have no such button, so they keep the usual drag. Nodes start locked.
+    const touch = window.matchMedia('(pointer: coarse)').matches
+    const instance = cytoscape({
+      container: container.current,
+      style: stylesheet(),
+      minZoom: 0.05,
+      maxZoom: 3,
+      userPanningEnabled: touch,
+      boxSelectionEnabled: false,
+      autoungrabify: true,
+    })
     instance.on('tap', 'node', (e) => actions.current.select(e.target.id()))
     instance.on('tap', (e) => e.target === instance && actions.current.select(null))
     instance.on('dbltap', 'node', (e) => actions.current.open(e.target.id()))
+
+    // Hovering a node dims everything that is not connected to it (unless something is selected already)
+    instance.on('mouseover', 'node', (e) => {
+      if (hoverBlocked.current || e.target.isParent()) return
+      const near = e.target.closedNeighborhood()
+      instance.elements().not(near).not(near.ancestors()).addClass('dim')
+      near.edges().addClass('near')
+    })
+    instance.on('mouseout', 'node', () => instance.elements().removeClass('dim near'))
+
+    // A node that was dragged (edit mode): remember where everything is, once the dragging stopped
+    let persistTimer: number | undefined
+    instance.on('dragfree', 'node', () => {
+      window.clearTimeout(persistTimer)
+      persistTimer = window.setTimeout(() => persistPositions.current(), 300)
+    })
+
     cy.current = instance
     if (import.meta.env.DEV) (window as unknown as { __graph?: Core }).__graph = instance // for UI tests
     // Registered on the parent in the capture phase, so it runs before (and instead of) Cytoscape's wheel handler
@@ -186,12 +281,85 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
       if (canvas.contains(event.target as Node)) wheelZoom(instance, event, canvas)
     }
     parent?.addEventListener('wheel', onWheel, { capture: true, passive: false })
+
+    // Right (or middle) button drag: pan
+    let panning: { x: number; y: number; pointer: number } | null = null
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 2 && event.button !== 1) return
+      event.preventDefault()
+      panning = { x: event.clientX, y: event.clientY, pointer: event.pointerId }
+      canvas.setPointerCapture(event.pointerId)
+      canvas.classList.add('panning')
+    }
+    const onPointerMove = (event: PointerEvent) => {
+      if (!panning || event.pointerId !== panning.pointer) return
+      instance.panBy({ x: event.clientX - panning.x, y: event.clientY - panning.y })
+      panning.x = event.clientX
+      panning.y = event.clientY
+    }
+    const onPointerEnd = (event: PointerEvent) => {
+      if (!panning || event.pointerId !== panning.pointer) return
+      panning = null
+      canvas.classList.remove('panning')
+    }
+    // Leaving the canvas straight from a node does not end the hover in Cytoscape: clear the highlight here too
+    const onPointerLeave = () => instance.elements().removeClass('dim near')
+    const onMouseDown = (event: MouseEvent) => event.button === 1 && event.preventDefault() // no autoscroll
+    const onContextMenu = (event: Event) => event.preventDefault() // the right button belongs to the graph
+    canvas.addEventListener('pointerdown', onPointerDown)
+    canvas.addEventListener('pointermove', onPointerMove)
+    canvas.addEventListener('pointerup', onPointerEnd)
+    canvas.addEventListener('pointercancel', onPointerEnd)
+    canvas.addEventListener('pointerleave', onPointerLeave)
+    canvas.addEventListener('mousedown', onMouseDown)
+    canvas.addEventListener('contextmenu', onContextMenu)
     return () => {
+      window.clearTimeout(persistTimer)
       parent?.removeEventListener('wheel', onWheel, { capture: true })
+      canvas.removeEventListener('pointerdown', onPointerDown)
+      canvas.removeEventListener('pointermove', onPointerMove)
+      canvas.removeEventListener('pointerup', onPointerEnd)
+      canvas.removeEventListener('pointercancel', onPointerEnd)
+      canvas.removeEventListener('pointerleave', onPointerLeave)
+      canvas.removeEventListener('mousedown', onMouseDown)
+      canvas.removeEventListener('contextmenu', onContextMenu)
       instance.destroy()
       cy.current = null
     }
   }, [])
+
+  // The lock: a locked graph cannot be rearranged by accident
+  useEffect(() => {
+    cy.current?.autoungrabify(!editMode)
+  }, [editMode])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYOUT_KEY, layoutChoice)
+    } catch {
+      // Not critical
+    }
+  }, [layoutChoice])
+
+  // Remember the positions of all nodes, but not while only a part of the graph is shown (those are temporary)
+  useEffect(() => {
+    persistPositions.current = () => {
+      const c = cy.current
+      if (!c || savedPositions.current) return
+      const positions: Positions = {}
+      c.nodes()
+        .not(':parent')
+        .forEach((n) => {
+          positions[n.id()] = [Math.round(n.position('x')), Math.round(n.position('y'))]
+        })
+      savePositions(positionsKey(sourceId, mode, layout), positions)
+    }
+  }, [sourceId, mode, layout])
+
+  function resetLayout() {
+    savePositions(positionsKey(sourceId, mode, layout), null)
+    setLayoutRevision((r) => r + 1)
+  }
 
   // Model -> elements + layout. The effects below depend on the elements, so this one must come first.
   useEffect(() => {
@@ -200,7 +368,12 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
     savedPositions.current = null
     c.elements().remove()
     c.add(model.elements)
-    runLayout(c.elements(), model.nodeCount, mode, () => {
+    if (mode === 'grouped') addBundles(c)
+    // Straight vertical lines suit the layered picture; the free layout keeps the curved ones
+    // Only inside a folder box: between boxes and between loose nodes, straight lines read better than right angles
+    const layered = layout === 'layered' && model.nodeCount <= LAYERED_MAX_NODES
+    c.edges().not('.bundle').not('.cross').toggleClass('taxi', layered && mode === 'grouped')
+    const finish = () => {
       const focus = pendingFocus.current
       pendingFocus.current = null
       const target = focus ? c.getElementById(focus) : null
@@ -211,8 +384,17 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
       } else {
         fitView(c, c.elements())
       }
-    })
-  }, [model, mode])
+    }
+    // Positions the user arranged win over the automatic layout, as long as they cover every node
+    const saved = loadPositions(positionsKey(sourceId, mode, layout))
+    const leaves = c.nodes().not(':parent')
+    if (saved && leaves.nonempty() && leaves.toArray().every((n) => saved[n.id()])) {
+      leaves.positions((n) => ({ x: saved[n.id()][0], y: saved[n.id()][1] }))
+      finish()
+    } else {
+      runLayout(c.elements(), model.nodeCount, mode, layout, finish)
+    }
+  }, [model, mode, layout, sourceId, layoutRevision])
 
   useEffect(() => {
     cy.current?.edges().forEach((edge) => {
@@ -224,7 +406,7 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
   useEffect(() => {
     const c = cy.current
     if (!c || !model) return
-    c.batch(() => c.elements().removeClass('faded highlight selected isolated-out'))
+    c.batch(() => c.elements().removeClass('faded highlight selected isolated-out dim near'))
 
     let keep: cytoscape.Collection | null = null
     const node = selectedId ? c.getElementById(selectedId) : null
@@ -240,9 +422,10 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
       }
       node.addClass('selected')
     } else if (legendPackage !== null) {
-      const members = c.nodes().filter((n) => n.data('pkg') === legendPackage && n.data('kind') !== 'group')
+      const members = c.nodes().filter((n) => n.data('cat') === legendPackage && n.data('kind') !== 'group')
       keep = members.union(members.ancestors()).union(members.edgesWith(members))
     }
+    hoverBlocked.current = keep !== null
 
     const isolating = Boolean(isolate && selectedId && keep)
     if (keep) c.elements().not(keep).addClass(isolating ? 'isolated-out' : 'faded')
@@ -254,7 +437,7 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
       const shown = keep
       // The detail card covers the right side while a node is selected (it is a bottom sheet on phones)
       const cardWidth = c.width() > 760 ? 324 : 0
-      runLayout(shown, shown.nodes().length, mode, () => fitView(c, shown, cardWidth))
+      runLayout(shown, shown.nodes().length, mode, layout, () => fitView(c, shown, cardWidth))
     } else if (savedPositions.current) {
       const saved = savedPositions.current
       savedPositions.current = null
@@ -263,7 +446,7 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
         .positions((n) => saved.get(n.id()) ?? n.position())
       fitView(c, c.elements())
     }
-  }, [model, selectedId, selected, inspection, isolate, legendPackage, mode])
+  }, [model, selectedId, selected, inspection, isolate, legendPackage, mode, layout])
 
   // Search: outline every node whose name contains the query
   useEffect(() => {
@@ -335,8 +518,9 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
   function focus(id: string) {
     setSelectedId(id)
     const node = cy.current?.getElementById(id)
-    if (node && node.nonempty() && !node.hasClass('isolated-out')) {
-      cy.current?.animate({ center: { eles: node } }, { duration: 250 })
+    if (cy.current && node && node.nonempty() && !node.hasClass('isolated-out')) {
+      // The node and its neighbours, leaving room for the detail card on the right
+      fitView(cy.current, node.closedNeighborhood(), cy.current.width() > 760 ? 324 : 0)
     }
   }
 
@@ -359,6 +543,7 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
 
   const typeMode = mode !== 'packages'
   const hasGraph = Boolean(view && view.nodes.length > 0)
+  const touchHint = window.matchMedia('(pointer: coarse)').matches
 
   return (
     <main className="graph">
@@ -377,7 +562,7 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
       </header>
 
       <div className="graph-body">
-        <div className="graph-canvas" ref={container} />
+        <div className={`graph-canvas${editMode ? ' editable' : ''}`} ref={container} />
 
         {source && (
           <div className="graph-toolbar">
@@ -395,6 +580,22 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
                 </button>
               ))}
             </div>
+            {hasGraph && mode === 'packages' && (
+              <div className="segmented" role="radiogroup" aria-label="Layout">
+                {LAYOUTS.map((l) => (
+                  <button
+                    key={l.layout}
+                    role="radio"
+                    aria-checked={layoutChoice === l.layout}
+                    className={layoutChoice === l.layout ? 'active' : ''}
+                    title={l.title}
+                    onClick={() => setLayoutChoice(l.layout)}
+                  >
+                    {l.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {hasGraph && (
               <>
                 <label className="graph-search">
@@ -429,20 +630,36 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
                 <FitIcon />
               </button>
             )}
+            {hasGraph && (
+              <button
+                className={`icon-button lock${editMode ? ' unlocked' : ''}`}
+                aria-pressed={editMode}
+                onClick={() => setEditMode((on) => !on)}
+                title={editMode ? 'Edit mode: drag nodes to arrange them. Click to lock' : 'Locked: nodes stay where they are. Click to edit'}
+              >
+                {editMode ? <UnlockIcon /> : <LockIcon />}
+              </button>
+            )}
+            {hasGraph && editMode && (
+              <button className="icon-button" onClick={resetLayout} title="Reset to the automatic layout">
+                <ResetIcon />
+              </button>
+            )}
           </div>
         )}
 
-        {hasGraph && typeMode && colors.size > 1 && !selected && (
-          <div className="graph-legend" aria-label="Packages">
-            {[...colors].map(([pkg, color]) => (
+        {hasGraph && typeMode && categories.groups.length > 1 && !selected && (
+          <div className="graph-legend" aria-label="Categories">
+            {categories.groups.map((group) => (
               <button
-                key={pkg}
-                className={legendPackage === pkg ? 'active' : ''}
-                onClick={() => setLegendPackage((current) => (current === pkg ? null : pkg))}
-                title={pkg || '(default package)'}
+                key={group.name}
+                className={legendPackage === group.name ? 'active' : ''}
+                onClick={() => setLegendPackage((current) => (current === group.name ? null : group.name))}
+                title={`${group.name}: ${group.count} ${group.count === 1 ? 'type' : 'types'}`}
               >
-                <span className="legend-dot" style={{ background: color }} />
-                {shortPackage(pkg, prefix)}
+                <span className="legend-dot" style={{ background: group.color }} />
+                <span className="legend-name">{group.name}</span>
+                <span className="legend-count">{group.count}</span>
               </button>
             ))}
           </div>
@@ -453,6 +670,8 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
             {typeMode
               ? 'Click a class to inspect its dependencies · double-click to show only them'
               : 'Click a package to inspect it · double-click to see its classes'}
+            {' · '}
+            {touchHint ? 'drag to pan' : 'right-drag to pan'} · scroll to zoom
           </p>
         )}
 
@@ -471,7 +690,7 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
             model={model}
             edges={view?.edges ?? []}
             prefix={prefix}
-            color={colors.get(selected.node.packageName)}
+            color={categories.colorOf(selected.node.packageName)}
             inspection={inspection}
             direction={direction}
             depth={depth}
@@ -498,21 +717,32 @@ interface Model {
   nodeCount: number
 }
 
-function buildModel(view: GraphView, mode: Mode, prefix: string, colors: Map<string, string>): Model {
+function buildModel(view: GraphView, mode: Mode, prefix: string, categories: Categories): Model {
   const items = new Map<string, Item>()
   const elements: ElementDefinition[] = []
   const packageMode = mode === 'packages'
   const cyIdOf = packageMode ? packageId : typeId
 
   if (mode === 'grouped') {
+    // One box per folder, inside the box of the folder above it
     const counts = new Map<string, number>()
     view.nodes.forEach((n) => counts.set(n.packageName, (counts.get(n.packageName) ?? 0) + 1))
-    for (const [pkg, count] of counts) {
-      const id = packageId(pkg)
-      const label = shortPackage(pkg, prefix)
-      const node: GraphNode = { id: pkg, label, kind: 'package', packageName: pkg, path: null, startLine: null, endLine: null, size: count, test: false }
-      items.set(id, { cyId: id, raw: pkg, node, group: true })
-      elements.push({ group: 'nodes', data: { id, kind: 'group', label, pkg, color: colors.get(pkg), search: label.toLowerCase() } })
+    for (const box of folderBoxes(counts, prefix).values()) {
+      const id = packageId(box.name)
+      const node: GraphNode = { id: box.name, label: box.label, kind: 'package', packageName: box.name, path: null, startLine: null, endLine: null, size: box.count, test: false }
+      items.set(id, { cyId: id, raw: box.name, node, group: true })
+      const data: Record<string, unknown> = {
+        id,
+        kind: 'group',
+        label: box.label,
+        pkg: box.name,
+        cat: categories.groupOf(box.name),
+        depth: box.depth,
+        color: categories.colorOf(box.name),
+        search: box.label.toLowerCase(),
+      }
+      if (box.parent !== null) data.parent = packageId(box.parent)
+      elements.push({ group: 'nodes', data })
     }
   }
 
@@ -526,16 +756,22 @@ function buildModel(view: GraphView, mode: Mode, prefix: string, colors: Map<str
       label: packageMode ? `${name}\n${n.size}` : name,
       search: name.toLowerCase(),
       pkg: n.packageName,
-      color: colors.get(n.packageName),
+      cat: categories.groupOf(n.packageName),
+      color: categories.colorOf(n.packageName),
       w: packageMode ? 34 + 12 * Math.sqrt(n.size) : 18 + 5 * Math.sqrt(n.size),
     }
     if (mode === 'grouped') data.parent = packageId(n.packageName)
     elements.push({ group: 'nodes', data, classes: n.test ? 'test' : '' })
   }
 
+  const packageOf = new Map(view.nodes.map((n) => [n.id, n.packageName]))
   for (const e of view.edges) {
+    // A line between two categories is only background until the node is hovered or selected
+    const cross =
+      mode === 'grouped' && categoryOf(packageOf.get(e.from) ?? '', prefix) !== categoryOf(packageOf.get(e.to) ?? '', prefix)
     elements.push({
       group: 'edges',
+      classes: cross ? 'cross' : '',
       data: {
         id: `e:${e.from}|${e.to}|${e.kind}`,
         source: cyIdOf(e.from),
@@ -592,13 +828,124 @@ function wheelZoom(c: Core, event: WheelEvent, canvas: HTMLElement) {
   c.zoom({ level, renderedPosition: { x: event.clientX - rect.left, y: event.clientY - rect.top } })
 }
 
-function runLayout(eles: cytoscape.Collection, nodeCount: number, mode: Mode, done: () => void) {
-  const layout = eles.layout({
+/**
+ * One arrow from category box to category box for all the references between them. The references themselves are
+ * drawn faintly (and fully on hover or selection): hundreds of lines between boxes only make the picture noisy.
+ */
+function addBundles(c: Core) {
+  const topBox = (n: cytoscape.NodeSingular) => n.ancestors().filter((a) => a.parent().empty()).first().id() || null
+  const bundles = new Map<string, { source: string; target: string; count: number }>()
+  c.edges().forEach((edge) => {
+    const source = topBox(edge.source())
+    const target = topBox(edge.target())
+    if (!source || !target || source === target) return
+    const key = `${source}|${target}`
+    const bundle = bundles.get(key)
+    if (bundle) bundle.count++
+    else bundles.set(key, { source, target, count: 1 })
+  })
+  c.add(
+    [...bundles].map(([key, { source, target, count }]) => ({
+      group: 'edges' as const,
+      // The color of the box it leaves, so that the flows can be followed
+      data: { id: `bundle:${key}`, source, target, count, w: Math.min(1.5 + Math.log2(count), 6), color: c.getElementById(source).data('color') },
+      classes: 'bundle',
+    })),
+  )
+}
+
+function runLayout(eles: cytoscape.Collection, nodeCount: number, mode: Mode, kind: Layout, done: () => void) {
+  if (kind === 'layered' && nodeCount <= LAYERED_MAX_NODES) {
+    // The folder boxes are laid out level by level, so a box must know which other boxes it depends on
+    const lifted = liftEdges(eles)
+    const layout = eles.union(lifted).layout(layeredOptions(mode))
+    layout.one('layoutstop', () => {
+      lifted.remove() // only the layout needed them
+      done()
+    })
+    layout.run()
+    return
+  }
+  // The force layout does not handle lines between boxes; the arrows between them are drawn afterwards
+  const layout = eles.not('.bundle').layout(freeOptions(eles, nodeCount, mode))
+  layout.one('layoutstop', done)
+  layout.run()
+}
+
+/**
+ * Edge lifting: a dependency between two types in different folder boxes becomes, for the layout, a dependency
+ * between the two boxes that are siblings below their closest common box. That way every level of the folder
+ * hierarchy is layered by what depends on what, instead of the boxes being packed side by side. The lifted edges
+ * are invisible and are removed after the layout.
+ */
+function liftEdges(eles: cytoscape.Collection): cytoscape.Collection {
+  const c = (eles as unknown as { cy: () => Core }).cy() // present at runtime, missing from the typings
+  const path =(n: cytoscape.NodeSingular) => [...n.ancestors().toArray().reverse(), n] // outermost first
+  const bundled = new Set(eles.edges('.bundle').map((e) => `${e.source().id()}|${e.target().id()}`))
+  const lifted = new Map<string, { source: string; target: string }>()
+  eles.edges().forEach((edge) => {
+    const from = path(edge.source())
+    const to = path(edge.target())
+    let k = 0
+    while (k < from.length && k < to.length && from[k].id() === to[k].id()) k++
+    if (k >= from.length || k >= to.length) return // one contains the other
+    const [a, b] = [from[k].id(), to[k].id()]
+    if (a !== b && !bundled.has(`${a}|${b}`) && (from[k].isParent() || to[k].isParent())) {
+      lifted.set(`${a}|${b}`, { source: a, target: b })
+    }
+  })
+  return c.add(
+    [...lifted].map(([key, { source, target }]) => ({ group: 'edges' as const, data: { id: `lift:${key}`, source, target }, classes: 'lifted' })),
+  )
+}
+
+/**
+ * A layered diagram (ELK): entry points on top, what everyone uses at the bottom, the folder boxes around their
+ * types. Nothing in it is random, so the same repository always gives the same picture.
+ */
+function layeredOptions(mode: Mode): cytoscape.LayoutOptions {
+  return {
+    name: 'elk',
+    fit: false, // fitView() does it, leaving room for the toolbar
+    animate: false,
+    nodeDimensionsIncludeLabels: true,
+    elk: {
+      algorithm: 'layered',
+      'elk.direction': 'DOWN',
+      // Every folder box is laid out for itself and then placed as one piece. Laying out all levels at once
+      // (INCLUDE_CHILDREN) gave a picture ten times as large and took seconds instead of half a second
+      'elk.hierarchyHandling': 'SEPARATE_CHILDREN',
+      'elk.separateConnectedComponents': true,
+      'elk.aspectRatio': 1.7,
+      // Generous enough to absorb the few pixels by which a drawn box differs from the box the layout computed
+      'elk.spacing.nodeNode': mode === 'packages' ? 40 : 36,
+      'elk.layered.spacing.nodeNodeBetweenLayers': mode === 'packages' ? 70 : 64,
+      'elk.spacing.componentComponent': 48,
+      'elk.padding': `[top=${GROUP_PADDING},left=${GROUP_PADDING},bottom=${GROUP_PADDING},right=${GROUP_PADDING}]`,
+      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+    },
+  } as cytoscape.LayoutOptions
+}
+
+/**
+ * Related nodes are pulled together (fCoSE). The start is not random: the nodes are placed on a circle, ordered by
+ * category, so that the same repository always gives the same picture and a category starts out together.
+ */
+function freeOptions(eles: cytoscape.Collection, nodeCount: number, mode: Mode): cytoscape.LayoutOptions {
+  const leaves = (eles.nodes().not(':parent') as cytoscape.NodeCollection)
+    .toArray()
+    .sort((a, b) => String(a.data('cat')).localeCompare(String(b.data('cat'))) || a.id().localeCompare(b.id()))
+  const radius = Math.max(220, leaves.length * 9)
+  leaves.forEach((n, i) => {
+    const angle = (2 * Math.PI * i) / leaves.length
+    n.position({ x: radius * Math.cos(angle), y: radius * Math.sin(angle) })
+  })
+  return {
     name: 'fcose',
     quality: nodeCount > 600 ? 'draft' : 'default',
     animate: false,
-    randomize: true,
-    fit: false, // fitView() does it, leaving room for the toolbar
+    randomize: false,
+    fit: false,
     nodeDimensionsIncludeLabels: true,
     nodeRepulsion: () => (mode === 'packages' ? 9000 : 6500),
     idealEdgeLength: () => (mode === 'packages' ? 160 : 90),
@@ -606,9 +953,7 @@ function runLayout(eles: cytoscape.Collection, nodeCount: number, mode: Mode, do
     nestingFactor: 0.6,
     tilingPaddingVertical: 20,
     tilingPaddingHorizontal: 20,
-  } as cytoscape.LayoutOptions)
-  layout.one('layoutstop', done)
-  layout.run()
+  } as cytoscape.LayoutOptions
 }
 
 function EmptyState({
@@ -1033,12 +1378,36 @@ function stylesheet(): StylesheetJson {
         'border-width': 1.5,
         'border-style': 'dashed',
         'text-valign': 'top',
+        'text-halign': 'center',
+        // The title sits just above the box, in the gap the layout leaves between the boxes
         'text-margin-y': -4,
-        'font-size': 13,
+        'font-size': 11,
         'font-weight': 600,
-        padding: '18px',
+        'text-background-opacity': 0,
+        // Cytoscape has one padding for all sides, and it is the same as in the layout (GROUP_PADDING)
+        padding: `${GROUP_PADDING}px`,
+        // The labels of the children hang inside that padding; counting them again made the boxes larger than the
+        // layout planned, so that neighbours overlapped
+        'compound-sizing-wrt-labels': 'exclude',
       },
     },
+    // The top-level box of a category stands out; the folders inside it get lighter
+    {
+      selector: 'node[kind="group"][depth=0]',
+      style: {
+        'background-opacity': 0.1,
+        'border-width': 2.5,
+        'border-style': 'solid',
+        // Large, so the category stays readable when the whole graph is in view
+        'font-size': 26,
+        'font-weight': 700,
+        'text-transform': 'uppercase',
+        'min-zoomed-font-size': 0,
+        'text-margin-y': -8,
+      },
+    },
+    { selector: 'node[kind="group"][depth=1]', style: { 'font-size': 15, 'min-zoomed-font-size': 0, 'text-margin-y': -6 } },
+    { selector: 'node[kind="group"][depth>=2]', style: { 'background-opacity': 0.03, 'border-width': 1, 'font-size': 12 } },
     { selector: 'node.test', style: { 'border-style': 'dotted', 'border-color': warn } },
     {
       selector: 'node.match',
@@ -1064,11 +1433,28 @@ function stylesheet(): StylesheetJson {
         'target-arrow-color': muted,
         'target-arrow-shape': 'triangle',
         'arrow-scale': 0.9,
-        opacity: 0.45,
+        opacity: 0.32,
         'transition-property': 'opacity',
         'transition-duration': 150,
       },
     },
+    // References between categories are drawn as one arrow per pair of boxes (below); the single references only show
+    // when a node is hovered or selected. Inheritance (further below) and the highlights stay strong
+    { selector: 'edge.cross', style: { opacity: 0 } },
+    {
+      selector: 'edge.bundle',
+      style: {
+        width: 'data(w)',
+        'curve-style': 'bezier',
+        'line-color': 'data(color)',
+        'target-arrow-color': 'data(color)',
+        'arrow-scale': 1.3,
+        opacity: 0.55,
+        'z-compound-depth': 'top',
+      },
+    },
+    // The layered layout runs the lines straight down, with a turn near the target, like a diagram
+    { selector: 'edge.taxi', style: { 'curve-style': 'taxi', 'taxi-direction': 'vertical', 'taxi-turn': 24, 'taxi-turn-min-distance': 10 } },
     {
       selector: 'edge[kind="extends"]',
       style: { 'line-color': accent, 'target-arrow-color': accent, 'target-arrow-fill': 'hollow', 'arrow-scale': 1.3, opacity: 0.85 },
@@ -1088,6 +1474,9 @@ function stylesheet(): StylesheetJson {
     { selector: 'node[kind="group"].selected', style: { 'underlay-opacity': 0, 'border-width': 3, 'border-style': 'solid' } },
     { selector: 'edge.highlight', style: { 'line-color': highlight, 'target-arrow-color': highlight, opacity: 1 } },
     { selector: '.faded', style: { opacity: 0.1 } },
+    // Hover: what is not connected to the node recedes, its own lines stand out
+    { selector: '.dim', style: { opacity: 0.12 } },
+    { selector: 'edge.near', style: { 'line-color': accent, 'target-arrow-color': accent, opacity: 0.95 } },
     { selector: '.isolated-out, .kind-hidden', style: { display: 'none' } },
   ]
 }

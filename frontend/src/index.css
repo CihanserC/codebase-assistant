@@ -1117,6 +1117,33 @@ kbd {
   inset: 0;
 }
 
+/* Right-button drag pans the graph */
+.graph-canvas.panning,
+.graph-canvas.panning * {
+  cursor: grabbing !important;
+}
+
+/* The lock in the toolbar: highlighted while the graph is unlocked for editing */
+.icon-button.lock.unlocked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.legend-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.legend-count {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .graph-toolbar {
   position: absolute;
   top: 12px;

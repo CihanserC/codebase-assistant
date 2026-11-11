@@ -147,3 +147,27 @@ export const CloseIcon = () => (
     <path d="M18 6 6 18M6 6l12 12" />
   </Icon>
 )
+
+/** A closed padlock: the graph is locked, nodes stay where they are */
+export const LockIcon = () => (
+  <Icon size={14}>
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+  </Icon>
+)
+
+/** An open padlock: edit mode, nodes can be moved */
+export const UnlockIcon = () => (
+  <Icon size={14}>
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 7.5-1.9" />
+  </Icon>
+)
+
+/** Back to the automatic layout */
+export const ResetIcon = () => (
+  <Icon size={14}>
+    <path d="M4 12a8 8 0 1 0 2.5-5.8" />
+    <path d="M4 4v4.5h4.5" />
+  </Icon>
+)

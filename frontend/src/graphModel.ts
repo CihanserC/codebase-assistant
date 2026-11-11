@@ -103,6 +103,131 @@ export function typeLabel(node: GraphNode): string {
 // No yellow or orange: amber is reserved for the selection and search highlight
 const PALETTE = ['#0d9488', '#6366f1', '#ec4899', '#0ea5e9', '#84cc16', '#a855f7', '#ef4444', '#06b6d4', '#64748b', '#d946ef', '#10b981', '#3b82f6']
 
-export function packageColors(packages: string[]): Map<string, string> {
-  return new Map([...new Set(packages)].sort().map((pkg, i) => [pkg, PALETTE[i % PALETTE.length]]))
+/** Categories beyond the palette share this neutral color and the name below. */
+const OTHER_COLOR = '#94a3b8'
+export const OTHER_CATEGORY = 'other'
+const MAX_CATEGORIES = PALETTE.length - 1
+
+/** The part of a package below the common prefix: "core.store" for "src.core.store" with the prefix "src". */
+function relativePackage(pkg: string, prefix: string): string {
+  if (prefix && pkg === prefix) return ''
+  return prefix && pkg.startsWith(prefix + '.') ? pkg.slice(prefix.length + 1) : pkg
+}
+
+/**
+ * The category of a package: its first folder below the common prefix ("core" for "src.core.store"). Code that
+ * sits directly in the prefix folder is the category named after that folder, code outside it is "(root)".
+ */
+export function categoryOf(pkg: string, prefix: string): string {
+  if (!pkg) return '(root)'
+  const first = relativePackage(pkg, prefix).split('.')[0]
+  return first || prefix.split('.').pop() || '(root)'
+}
+
+export interface CategoryGroup {
+  name: string
+  color: string
+  /** Number of nodes in the category */
+  count: number
+}
+
+export interface Categories {
+  /** The categories with their color, largest first; the smallest ones are merged into "other" */
+  groups: CategoryGroup[]
+  /** The group a package belongs to */
+  groupOf: (pkg: string) => string
+  colorOf: (pkg: string) => string
+}
+
+/**
+ * Groups the nodes by category and gives each of the largest categories its own color. With 60 folders a color per
+ * folder repeats and tells nothing; a handful of top-level categories can be told apart.
+ * @param packages the package of every node (one entry per node)
+ */
+export function categorize(packages: string[], prefix: string): Categories {
+  const counts = new Map<string, number>()
+  for (const pkg of packages) counts.set(categoryOf(pkg, prefix), (counts.get(categoryOf(pkg, prefix)) ?? 0) + 1)
+  const ranked = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const top = ranked.slice(0, ranked.length > PALETTE.length ? MAX_CATEGORIES : PALETTE.length)
+  const colors = new Map(top.map(([name], i) => [name, PALETTE[i]]))
+  const groups: CategoryGroup[] = top.map(([name, count]) => ({ name, color: colors.get(name) ?? OTHER_COLOR, count }))
+  const rest = ranked.slice(top.length).reduce((sum, [, count]) => sum + count, 0)
+  if (rest > 0) groups.push({ name: OTHER_CATEGORY, color: OTHER_COLOR, count: rest })
+  const groupOf = (pkg: string) => {
+    const category = categoryOf(pkg, prefix)
+    return colors.has(category) ? category : OTHER_CATEGORY
+  }
+  return { groups, groupOf, colorOf: (pkg) => colors.get(groupOf(pkg)) ?? OTHER_COLOR }
+}
+
+/** A folder box around the types of a package (and the folders below it). */
+export interface FolderBox {
+  /** The package whose types sit in the box */
+  name: string
+  /** The enclosing box, or null for a top-level box */
+  parent: string | null
+  /** The folder name; "a/b" when a folder that holds nothing itself was merged with the single folder inside it */
+  label: string
+  /** 0 for a top-level box */
+  depth: number
+  /** Types in the box and in the boxes inside it */
+  count: number
+}
+
+/** The box and its enclosing boxes, outermost first: "src.core.store" -> src.core, src.core.store (prefix "src"). */
+function boxChain(pkg: string, prefix: string): string[] {
+  if (!pkg) return ['']
+  const relative = relativePackage(pkg, prefix)
+  if (!relative) return [pkg]
+  const segments = relative.split('.')
+  return segments.map((_, i) => (prefix ? prefix + '.' : '') + segments.slice(0, i + 1).join('.'))
+}
+
+/**
+ * The nested folder boxes of a set of packages, so that a folder hierarchy looks like one: src.core.store sits in
+ * the box "store", in the box "core". A folder that holds no types itself and has a single folder inside is merged
+ * with it ("a/b") instead of adding an empty frame.
+ * @param counts package -> number of types in it
+ */
+export function folderBoxes(counts: Map<string, number>, prefix: string): Map<string, FolderBox> {
+  const parent = new Map<string, string | null>()
+  const label = new Map<string, string>()
+  for (const pkg of counts.keys()) {
+    const chain = boxChain(pkg, prefix)
+    chain.forEach((box, i) => {
+      parent.set(box, i === 0 ? null : chain[i - 1])
+      const segment = box ? (relativePackage(box, prefix).split('.').pop() || box.split('.').pop() || box) : '(root)'
+      label.set(box, segment)
+    })
+  }
+
+  // Merge empty single-child folders into their child, until nothing changes
+  for (let changed = true; changed;) {
+    changed = false
+    for (const box of [...parent.keys()]) {
+      if (counts.has(box)) continue
+      const children = [...parent].filter(([, up]) => up === box).map(([name]) => name)
+      if (children.length !== 1) continue
+      const [child] = children
+      parent.set(child, parent.get(box) ?? null)
+      label.set(child, `${label.get(box)}/${label.get(child)}`)
+      parent.delete(box)
+      label.delete(box)
+      changed = true
+    }
+  }
+
+  const boxes = new Map<string, FolderBox>()
+  const depthOf = (box: string): number => {
+    const up = parent.get(box)
+    return up == null ? 0 : depthOf(up) + 1
+  }
+  for (const [box, up] of parent) boxes.set(box, { name: box, parent: up, label: label.get(box) ?? box, depth: depthOf(box), count: 0 })
+  for (const [pkg, count] of counts) {
+    for (let box: string | null = pkg; box != null; box = parent.get(box) ?? null) {
+      const entry = boxes.get(box)
+      if (entry) entry.count += count
+    }
+  }
+  return boxes
 }
