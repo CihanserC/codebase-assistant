@@ -67,11 +67,10 @@ public class SourceController {
 	}
 
 	private RepoSource startIndexing(long id) {
-		RepoSource source = find(id);
-		if (source.status() == SourceStatus.INDEXING) {
+		find(id); // 404 for an unknown id
+		if (!sources.markIndexing(id)) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "Source is already being indexed");
 		}
-		sources.markIndexing(id);
 		ingestion.ingest(id);
 		return find(id);
 	}

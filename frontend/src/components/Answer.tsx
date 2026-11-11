@@ -1,13 +1,15 @@
 import { useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
-import type { RepoSource, SourceRef } from '../api'
+import type { Guard, RepoSource, SourceRef } from '../api'
 import { fileUrl, linkCitations } from '../format'
-import { CheckIcon, CopyIcon, ExternalIcon, RefreshIcon, ShieldIcon } from './icons'
+import { CheckIcon, CopyIcon, ExternalIcon, GraphIcon, RefreshIcon, ShieldIcon } from './icons'
 
 export interface AnswerData {
   text: string
   sources: SourceRef[]
   grounded: boolean
+  /** Missing in answers saved before it existed */
+  guard?: Guard | null
   promptVersion?: string
   latencyMs?: number
 }
@@ -17,9 +19,17 @@ interface Props {
   streaming: boolean
   repos: RepoSource[]
   onRetry?: () => void
+  /** Selects the class of a cited Java file in the graph */
+  onShowInGraph?: (source: SourceRef) => void
 }
 
-export function Answer({ answer, streaming, repos, onRetry }: Props) {
+const GUARD_NOTES: Record<Guard, string> = {
+  no_context: 'nothing relevant in the indexed code, not answered from general knowledge',
+  off_topic: 'not a question about the code',
+  injection: 'looks like prompt injection, not sent to the model',
+}
+
+export function Answer({ answer, streaming, repos, onRetry, onShowInGraph }: Props) {
   const id = useId()
   const sourcesRef = useRef<HTMLDivElement>(null)
 
@@ -51,7 +61,7 @@ export function Answer({ answer, streaming, repos, onRetry }: Props) {
     <div className={`answer ${answer.grounded ? '' : 'not-grounded'}`}>
       {!answer.grounded && !streaming && (
         <div className="guard-note">
-          <ShieldIcon /> Guardrail: not answered from general knowledge
+          <ShieldIcon /> Guardrail: {GUARD_NOTES[answer.guard ?? 'no_context']}
         </div>
       )}
       <div className={`markdown ${streaming ? 'streaming' : ''}`}>
@@ -62,7 +72,7 @@ export function Answer({ answer, streaming, repos, onRetry }: Props) {
         <div className="sources" ref={sourcesRef}>
           <h4>Sources</h4>
           {answer.sources.map((source) => (
-            <SourceItem key={`${id}-${source.number}`} source={source} repos={repos} />
+            <SourceItem key={`${id}-${source.number}`} source={source} repos={repos} onShowInGraph={onShowInGraph} />
           ))}
         </div>
       )}
@@ -109,7 +119,15 @@ function CopyButton({ text, label }: { text: string | (() => string); label: str
   )
 }
 
-function SourceItem({ source, repos }: { source: SourceRef; repos: RepoSource[] }) {
+function SourceItem({
+  source,
+  repos,
+  onShowInGraph,
+}: {
+  source: SourceRef
+  repos: RepoSource[]
+  onShowInGraph?: (source: SourceRef) => void
+}) {
   const lines = source.startLine ? `:${source.startLine}-${source.endLine}` : ''
   const repo = repos.find((r) => r.name === source.sourceName)
   const url = repo && fileUrl(repo.location, source.path, source.startLine, source.endLine)
@@ -130,16 +148,34 @@ function SourceItem({ source, repos }: { source: SourceRef; repos: RepoSource[] 
           <span className="source-lines">{lines}</span>
         </span>
         {source.symbol && <span className="symbol">{source.symbol}</span>}
-        <span className="score" title={`Similarity score ${source.score.toFixed(3)}`}>
-          <span className="score-bar">
-            <span style={{ width: `${Math.round(source.score * 100)}%` }} />
+        {source.score === null ? (
+          <span className="score">
+            <span className="match-badge" title="Found by the name it contains, not by similarity">
+              keyword
+            </span>
           </span>
-          {source.score.toFixed(2)}
-        </span>
+        ) : (
+          <span className="score" title={`Similarity score ${source.score.toFixed(3)}`}>
+            {source.match === 'both' && (
+              <span className="match-badge" title="Also found by the name it contains">
+                + name
+              </span>
+            )}
+            <span className="score-bar">
+              <span style={{ width: `${Math.round(source.score * 100)}%` }} />
+            </span>
+            {source.score.toFixed(2)}
+          </span>
+        )}
       </summary>
       <div className="snippet">
         <div className="snippet-toolbar">
           <span>{source.sourceName}</span>
+          {onShowInGraph && source.path.endsWith('.java') && (
+            <button className="link-button" onClick={() => onShowInGraph(source)}>
+              <GraphIcon /> Show in graph
+            </button>
+          )}
           {url && (
             <a href={url} target="_blank" rel="noreferrer">
               Open on {url.includes('github.com') ? 'GitHub' : 'GitLab'} <ExternalIcon />

@@ -99,3 +99,51 @@ export const ShieldIcon = () => (
     <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
   </Icon>
 )
+
+/** The app logo: a speech bubble holding a tiny dependency graph. Colors follow the theme tokens. */
+export const LogoMark = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <path
+      fill="var(--accent)"
+      d="M8 3h16a6 6 0 0 1 6 6v9a6 6 0 0 1-6 6H14l-6 5.5V24a6 6 0 0 1-6-6V9a6 6 0 0 1 6-6z"
+    />
+    <path stroke="var(--logo-ink)" strokeWidth={1.8} strokeLinecap="round" d="M10 17 16 9.5 22 16M10 17h12" />
+    <circle cx="10" cy="17" r="2.7" fill="var(--logo-ink)" />
+    <circle cx="16" cy="9.5" r="2.7" fill="var(--logo-ink)" />
+    <circle cx="22" cy="16" r="2.7" fill="var(--accent-2)" />
+  </svg>
+)
+
+export const ChatIcon = () => (
+  <Icon>
+    <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
+  </Icon>
+)
+
+export const GraphIcon = () => (
+  <Icon>
+    <circle cx="6" cy="6" r="2.5" />
+    <circle cx="18" cy="8" r="2.5" />
+    <circle cx="9" cy="18" r="2.5" />
+    <path d="M8.4 6.6 15.6 7.4M7 8.3l1.3 7.3M16.4 10l-5.7 6.3" />
+  </Icon>
+)
+
+export const SearchIcon = () => (
+  <Icon size={14}>
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.5-3.5" />
+  </Icon>
+)
+
+export const FitIcon = () => (
+  <Icon size={14}>
+    <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+  </Icon>
+)
+
+export const CloseIcon = () => (
+  <Icon size={14}>
+    <path d="M18 6 6 18M6 6l12 12" />
+  </Icon>
+)

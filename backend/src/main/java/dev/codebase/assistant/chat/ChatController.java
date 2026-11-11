@@ -26,7 +26,7 @@ public class ChatController {
 	}
 
 	/** Server-sent events of {@link #stream}: one "meta", many "token", one "done". */
-	public record StreamMeta(List<SourceRef> sources, boolean grounded, String promptVersion) {
+	public record StreamMeta(List<SourceRef> sources, boolean grounded, String guard, String promptVersion) {
 	}
 
 	public record StreamToken(String text) {
@@ -55,7 +55,8 @@ public class ChatController {
 		long started = System.currentTimeMillis();
 		AnswerStream answer = chatService.askStream(new ChatRequest(request.question().trim(), request.sourceId()));
 		return Flux.concat(
-				Flux.just(event("meta", new StreamMeta(answer.sources(), answer.grounded(), answer.promptVersion()))),
+				Flux.just(event("meta",
+						new StreamMeta(answer.sources(), answer.grounded(), answer.guard(), answer.promptVersion()))),
 				answer.tokens().map(token -> event("token", new StreamToken(token))),
 				Flux.defer(() -> Flux.just(event("done", new StreamDone(System.currentTimeMillis() - started)))));
 	}

@@ -14,19 +14,28 @@ export interface RepoSource {
 
 export interface SourceRef {
   number: number
+  /** Missing in answers saved before it existed */
+  sourceId?: number | null
   sourceName: string
   path: string
   symbol: string | null
   startLine: number | null
   endLine: number | null
-  score: number
+  /** Cosine similarity; null when only the keyword search found the chunk */
+  score: number | null
+  /** How the chunk was found; missing in answers saved before hybrid search */
+  match?: 'semantic' | 'keyword' | 'both'
   snippet: string
 }
+
+/** Why the model was not asked: nothing relevant found, not about code, or a prompt injection attempt */
+export type Guard = 'no_context' | 'off_topic' | 'injection'
 
 export interface ChatAnswer {
   answer: string
   sources: SourceRef[]
   grounded: boolean
+  guard: Guard | null
   promptVersion: string
   latencyMs: number
 }
@@ -43,6 +52,37 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : response.json()
 }
 
+export interface GraphNode {
+  id: string
+  label: string
+  /** "package", "class", "interface", "enum", "record" or "annotation" */
+  kind: string
+  packageName: string
+  path: string | null
+  startLine: number | null
+  endLine: number | null
+  /** Types in a package, methods in a type */
+  size: number
+  test: boolean
+}
+
+export interface GraphEdge {
+  from: string
+  to: string
+  /** "extends", "implements" or "uses" between types, "depends" between packages */
+  kind: string
+  weight: number
+}
+
+export type GraphMode = 'types' | 'packages'
+
+/** "types": every type and the references between them; "packages": the summed dependencies between packages */
+export interface GraphView {
+  mode: 'TYPES' | 'PACKAGES'
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+}
+
 export const api = {
   listSources: () => request<RepoSource[]>('/api/sources'),
   addSource: (location: string) =>
@@ -51,11 +91,17 @@ export const api = {
   deleteSource: (id: number) => request<void>(`/api/sources/${id}`, { method: 'DELETE' }),
   ask: (question: string, sourceId: number | null) =>
     request<ChatAnswer>('/api/chat', { method: 'POST', body: JSON.stringify({ question, sourceId }) }),
+  getGraph: (sourceId: number, mode: GraphMode, tests: boolean) => {
+    const params = new URLSearchParams({ mode, tests: String(tests) })
+    return request<GraphView>(`/api/sources/${sourceId}/graph?${params}`)
+  },
+  locate: (sourceId: number, path: string) =>
+    request<GraphNode[]>(`/api/sources/${sourceId}/graph/locate?${new URLSearchParams({ path })}`),
   askStream,
 }
 
 export interface StreamHandlers {
-  onMeta: (meta: { sources: SourceRef[]; grounded: boolean; promptVersion: string }) => void
+  onMeta: (meta: { sources: SourceRef[]; grounded: boolean; guard: Guard | null; promptVersion: string }) => void
   onToken: (text: string) => void
   onDone: (latencyMs: number) => void
 }

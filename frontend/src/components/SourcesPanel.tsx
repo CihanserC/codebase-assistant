@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, type RepoSource } from '../api'
 import { timeAgo } from '../format'
-import { MoonIcon, RefreshIcon, RepoIcon, SunIcon, TrashIcon } from './icons'
+import { LogoMark, MoonIcon, RefreshIcon, RepoIcon, SunIcon, TrashIcon } from './icons'
 
 interface Props {
   sources: RepoSource[]
@@ -45,7 +45,7 @@ export function SourcesPanel({ sources, selectedId, onSelect, onChanged, theme, 
   return (
     <aside className="sidebar">
       <header className="brand">
-        <img className="brand-logo" src="/favicon.svg" alt="" />
+        <LogoMark className="brand-logo" />
         <div>
           <h1>Codebase Assistant</h1>
           <p>Ask questions about your code</p>

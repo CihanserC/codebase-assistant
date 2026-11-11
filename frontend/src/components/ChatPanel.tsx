@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { api, type RepoSource } from '../api'
+import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
+import { api, type RepoSource, type SourceRef } from '../api'
 import { Answer, type AnswerData } from './Answer'
-import { LayersIcon, PlusIcon, SendIcon, StopIcon } from './icons'
+import { LayersIcon, LogoMark, PlusIcon, SendIcon, StopIcon } from './icons'
 
 type Status = 'searching' | 'streaming' | 'done' | 'stopped' | 'error'
 
@@ -34,13 +34,23 @@ function loadMessages(): Message[] {
   }
 }
 
+/** Lets the graph ask a question: the chat is shown and the question is sent like a typed one. */
+export interface ChatHandle {
+  ask: (question: string, scope: { sourceId: number | null; scopeName: string }) => void
+}
+
 interface Props {
   sourceId: number | null
   scopeName: string
   repos: RepoSource[]
+  tabs: ReactNode
+  /** Hidden instead of unmounted, so an answer keeps streaming while the graph is shown */
+  hidden: boolean
+  ref?: Ref<ChatHandle>
+  onShowInGraph: (source: SourceRef) => void
 }
 
-export function ChatPanel({ sourceId, scopeName, repos }: Props) {
+export function ChatPanel({ sourceId, scopeName, repos, tabs, hidden, ref, onShowInGraph }: Props) {
   const [messages, setMessages] = useState<Message[]>(loadMessages)
   const [question, setQuestion] = useState('')
   const abort = useRef<AbortController | null>(null)
@@ -110,6 +120,18 @@ export function ChatPanel({ sourceId, scopeName, repos }: Props) {
     }
   }
 
+  useImperativeHandle(ref, () => ({
+    ask: (text, scope) => {
+      if (busy) {
+        // One answer at a time: leave the question in the box to send when this one is done
+        setQuestion(text)
+        input.current?.focus()
+      } else {
+        ask(text, scope)
+      }
+    },
+  }))
+
   function submit(event: FormEvent) {
     event.preventDefault()
     ask(question)
@@ -122,11 +144,14 @@ export function ChatPanel({ sourceId, scopeName, repos }: Props) {
   }
 
   return (
-    <main className="chat">
+    <main className="chat" hidden={hidden}>
       <header className="chat-header">
-        <div className="scope">
-          <span className="scope-label">Asking</span>
-          <span className="scope-name">{scopeName}</span>
+        <div className="header-left">
+          {tabs}
+          <div className="scope">
+            <span className="scope-label">Asking</span>
+            <span className="scope-name">{scopeName}</span>
+          </div>
         </div>
         <button className="ghost-button" onClick={newChat} disabled={messages.length === 0}>
           <PlusIcon /> New chat
@@ -144,7 +169,7 @@ export function ChatPanel({ sourceId, scopeName, repos }: Props) {
         <div className="thread">
           {messages.length === 0 && (
             <div className="empty">
-              <img className="empty-logo" src="/favicon.svg" alt="" />
+              <LogoMark className="empty-logo" />
               <h2>What do you want to know about {scopeName}?</h2>
               <p>
                 Answers come only from the indexed code, with numbered citations you can click to see the exact lines.
@@ -179,6 +204,7 @@ export function ChatPanel({ sourceId, scopeName, repos }: Props) {
                   answer={message.answer}
                   streaming={message.status === 'streaming'}
                   repos={repos}
+                  onShowInGraph={onShowInGraph}
                   onRetry={
                     busy
                       ? undefined
