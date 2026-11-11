@@ -11,9 +11,14 @@
 ![Ollama](https://img.shields.io/badge/LLM-Ollama%20(local)-black?logo=ollama)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue)
 
-![Codebase Assistant answering a question about Spring PetClinic, with cited source snippets](docs/screenshot.jpg)
+![Demo: a question about Spring PetClinic, the streamed answer with cited sources, and the code graph](docs/demo.gif)
 
-Point it at a Git repository or a local folder. It indexes Java code, Markdown docs and OpenAPI specs into a vector database, builds a dependency graph of the Java types, and answers questions with a **local LLM** using Retrieval-Augmented Generation (RAG). Nothing leaves your machine.
+<p>
+  <img src="docs/screenshot.jpg" alt="An answer about Spring PetClinic with cited source snippets" width="49%">
+  <img src="docs/graph.jpg" alt="The code graph with the dependencies of OwnerController highlighted" width="49%">
+</p>
+
+Point it at a Git repository or a local folder. It indexes Java code, Markdown docs and OpenAPI specs into a vector database, builds a dependency graph of the Java types, and answers questions with a **local LLM** using Retrieval-Augmented Generation (RAG). By default nothing leaves your machine; a hosted model is optional (see below).
 
 ## Features
 
@@ -26,6 +31,9 @@ Point it at a Git repository or a local folder. It indexes Java code, Markdown d
 - **Layered guardrails:** prompt-injection attempts are blocked, and off-topic questions ("What is the capital of Turkey?") are rejected instead of being answered from the model's general knowledge.
 - **Scoped search:** ask across all repositories or just one.
 - **Versioned prompts:** prompts are files, and every answer reports which prompt version produced it.
+- **Local or hosted model:** answers come from a local model by default; one setting switches the chat model to OpenAI (or any OpenAI-compatible server) or Anthropic for answers in seconds. The embeddings and the index always stay local.
+- **Metrics:** answer latency, time to first token, retrieval time and guard rejections as Micrometer metrics, with a Prometheus endpoint.
+- **One command:** `docker compose up --build` starts the database, the models, the backend and the frontend.
 - **Comfortable UI:** light and dark themes, chat history kept in the browser, copy buttons for answers and code blocks, retry, and live indexing progress.
 
 ## How it works
@@ -106,15 +114,31 @@ Putting the relevance check into the answer prompt itself ("reply NO_ANSWER if�
 | Database | PostgreSQL 17 + pgvector (HNSW index, cosine distance) + full-text search (GIN index) |
 | Parsing | JavaParser (AST, code graph), SnakeYAML (OpenAPI), JGit (cloning) |
 | Frontend | React 19, TypeScript, Vite, react-markdown, Cytoscape.js (fCoSE layout) |
-| Infrastructure | Docker Compose, GitHub Actions |
+| Models | Ollama (default), OpenAI-compatible APIs and Anthropic as optional hosted chat models |
+| Observability | Micrometer, Prometheus endpoint |
+| Infrastructure | Docker and Docker Compose, nginx, GitHub Actions |
 
 ## Getting started
 
-**Prerequisites:** JDK 21, Node.js 20+, Docker Desktop. About 3 GB of free RAM for the local models.
+### With Docker (one command)
+
+**Prerequisites:** Docker Desktop and about 3 GB of free RAM for the local models.
 
 ```bash
-# 1. Start PostgreSQL (pgvector) and Ollama
-docker compose up -d
+docker compose up --build
+```
+
+Open http://localhost:3000. On the first start the backend downloads the models (~2.2 GB), which can take a few minutes. Paste a repository URL such as `https://github.com/spring-projects/spring-petclinic.git` into the sidebar and press **Index**. When indexing is done, ask a question in the **Chat** tab or explore the **Graph** tab.
+
+To index a folder on your disk, put it (or a copy) in a `repos/` folder next to `docker-compose.yml` and add `/repos/<folder>` in the sidebar.
+
+### From source (for development)
+
+**Prerequisites:** JDK 21, Node.js 20+, Docker Desktop.
+
+```bash
+# 1. Start only PostgreSQL (pgvector) and Ollama
+docker compose up -d postgres ollama
 
 # 2. Start the backend on http://localhost:8080
 #    On first start it downloads the models (~2.2 GB), which can take a few minutes.
@@ -127,11 +151,46 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173, paste a repository URL such as `https://github.com/spring-projects/spring-petclinic.git` into the sidebar, and press **Index**. When indexing is done, ask a question in the **Chat** tab or explore the **Graph** tab.
+> **Performance note:** On CPU only, indexing PetClinic (105 files, 559 chunks) takes about 7 minutes and an answer takes 15–60 seconds, depending on whether the model is already loaded. The code graph is ready within seconds, long before the embeddings. A GPU, or a hosted model (next section), makes answers much faster.
 
-> **Performance note:** On CPU only, indexing PetClinic (105 files, 559 chunks) takes about 7 minutes and an answer takes 30–60 seconds. The code graph is ready within seconds, long before the embeddings. A GPU, or switching to a hosted model, makes both much faster.
+> **Security note:** This is a single-user tool for your own machine. It has no authentication, and it can index any folder it can read, so the backend and all Docker ports only listen on `127.0.0.1`. Do not expose it to a network as is.
 
-> **Security note:** This is a single-user tool for your own machine. It has no authentication, and it can index any folder it can read, so the backend and the Docker ports only listen on `127.0.0.1`. Do not expose it to a network as is.
+## Fast answers with a hosted model
+
+A small local model on a CPU needs 15–60 seconds per answer. A hosted model needs a few seconds. Switch the chat model with a Spring profile:
+
+```bash
+# OpenAI, or any OpenAI-compatible server (set OPENAI_BASE_URL for Groq, OpenRouter, vLLM, ...)
+SPRING_PROFILES_ACTIVE=openai OPENAI_API_KEY=sk-... ./mvnw spring-boot:run
+
+# Anthropic
+SPRING_PROFILES_ACTIVE=anthropic ANTHROPIC_API_KEY=sk-ant-... ./mvnw spring-boot:run
+```
+
+With Docker, copy [`.env.example`](.env.example) to `.env`, set `ASSISTANT_PROFILE` and the key, and run `docker compose up --build`. The profiles are [`application-openai.properties`](backend/src/main/resources/application-openai.properties) and [`application-anthropic.properties`](backend/src/main/resources/application-anthropic.properties); `OPENAI_MODEL` and `ANTHROPIC_MODEL` choose the model.
+
+- **Only the answers move.** The embeddings (`nomic-embed-text`) stay local, so the index is not affected and nothing has to be re-indexed.
+- **The topic guard uses the same model**, which also makes that step faster.
+- **Privacy changes:** the question and the retrieved code snippets are sent to the provider. The UI says so: the sidebar shows "Hosted · OpenAI gpt-4o-mini" instead of "Local LLM · Ollama", and the hint under the input changes (`GET /api/info` reports the active model).
+
+## Observability
+
+Metrics are collected with Micrometer. Read them at `/actuator/metrics` or scrape `/actuator/prometheus`.
+
+| Metric | Tags | Meaning |
+|---|---|---|
+| `assistant.answer.latency` | `outcome`: `answered`, `rejected`, `error`, `cancelled` | Time from the question to the end of the answer (or of the rejection) |
+| `assistant.answer.first_token` | | Time until the first token of a streamed answer |
+| `assistant.retrieval` | | Hybrid search: embedding of the question, vector and keyword search |
+| `assistant.topic.guard` | `label`: `CODE`, `OTHER`, `ATTACK` | Duration and outcome of the topic classification |
+| `assistant.guard.rejections` | `reason`: `injection`, `off_topic`, `no_context` | Questions stopped by a guardrail |
+| `gen_ai.client.operation`, `gen_ai.client.token.usage` | | Model calls and token usage, from Spring AI's own observations |
+
+The timers publish percentile histograms, so Prometheus can compute for example the 95th percentile of the answer time:
+
+```
+histogram_quantile(0.95, sum by (le) (rate(assistant_answer_latency_seconds_bucket{outcome="answered"}[5m])))
+```
 
 ## Configuration
 
@@ -148,9 +207,12 @@ All settings are in [`backend/src/main/resources/application.properties`](backen
 | `assistant.prompt.version` | `system-v3` | Prompt version reported with every answer |
 | `assistant.prompt.topic-guard` | `prompts/topic-guard-v2.st` | Off-topic / attack classifier prompt |
 | `assistant.answer.max-tokens` | `1024` | Maximum length of an answer |
+| `assistant.answer.temperature` | `0.1` | Sampling temperature of the answer (for every model) |
 | `assistant.answer.timeout-seconds` | `180` | An answer still being generated after this is stopped |
 | `assistant.ingestion.max-files` | `3000` | Maximum number of files per repository |
 | `assistant.ingestion.max-file-bytes` | `300000` | Larger files are skipped |
+
+Environment variables for the hosted profiles: `SPRING_PROFILES_ACTIVE` (`openai` or `anthropic`), `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`.
 
 An answer that hits one of the limits ends with a short note saying so.
 
@@ -167,6 +229,8 @@ An answer that hits one of the limits ends with a short note saying so.
 | `GET` | `/api/search?q=...&sourceId=1&mode=hybrid` | Retrieval only, without the model; `mode` is `hybrid` or `vector` |
 | `GET` | `/api/sources/{id}/graph?mode=types&tests=false` | Code graph; `mode` is `types` or `packages` |
 | `GET` | `/api/sources/{id}/graph/locate?path=...` | The types declared in a file |
+| `GET` | `/api/info` | The active chat model and whether it runs locally |
+| `GET` | `/actuator/health`, `/actuator/metrics`, `/actuator/prometheus` | Health and metrics |
 
 Example response from `POST /api/chat`:
 
@@ -206,7 +270,8 @@ backend/src/main/java/dev/codebase/assistant/
 └── chat/            # RAG: hybrid retrieval, guardrails, prompt, answer limits, streaming
 backend/src/main/resources/prompts/   # Versioned prompts
 frontend/src/                         # React UI (sources sidebar, chat, graph)
-docker-compose.yml                    # PostgreSQL + pgvector, Ollama
+backend/Dockerfile, frontend/Dockerfile   # Images for the application (frontend served by nginx)
+docker-compose.yml                    # PostgreSQL + pgvector, Ollama, backend, frontend
 ```
 
 ## Testing
@@ -219,12 +284,14 @@ cd frontend
 npm run lint && npm run build
 ```
 
-Both run in GitHub Actions on every push. The backend tests cover:
+Both run in GitHub Actions on every push, together with a build of the Docker images. The backend tests cover:
 
 - **Chunking:** Java outline and method splitting with exact line ranges, fallback for unparsable Java, Markdown headings with code blocks, OpenAPI endpoints and schemas, splitting of oversized chunks.
 - **Hybrid retrieval:** identifier extraction from questions, and Reciprocal Rank Fusion.
 - **Prompt guard:** 41 cases, both injection attempts that must be blocked and legitimate code questions ("how does the linter ignore these rules?") that must pass.
 - **Chat service:** prompt construction, tag neutralization and the canary leak check.
+- **Metrics:** every guardrail rejection and the latency of rejected questions are counted, on both endpoints.
+- **Model info:** local versus hosted model detection for `/api/info`.
 - **Answer limits:** token, repetition and time limits on a streamed answer.
 - **Code graph:** inheritance and uses resolved through imports and the same package, nested types, edge weights, test classes, unparsable files.
 
@@ -233,11 +300,12 @@ Both run in GitHub Actions on every push. The backend tests cover:
 - [x] Streaming answers
 - [x] Hybrid search: vector + PostgreSQL full-text search, merged with Reciprocal Rank Fusion
 - [x] Code graph of types and packages
-- [x] CI: tests, lint and build on every push
+- [x] CI: tests, lint, build and Docker images on every push
+- [x] One-command start with Docker Compose
+- [x] Hosted chat model profiles (OpenAI-compatible, Anthropic) for fast answers
+- [x] Metrics for latency and guard rejections
 - [ ] Evaluation set (question → expected file) with retrieval hit rate for vector vs. hybrid search, measured in CI
-- [ ] One-command start: Dockerfiles for the backend and frontend in Docker Compose
-- [ ] Observability dashboard (latency, token usage, guard rejections) using Micrometer and Spring AI observations
-- [ ] Profile for a hosted model (OpenAI, Anthropic or Azure OpenAI) for fast answers without a GPU
+- [ ] Grafana dashboard for the metrics
 
 ## License
 
