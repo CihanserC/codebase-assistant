@@ -18,7 +18,7 @@
   <img src="docs/graph.jpg" alt="The code graph with the dependencies of OwnerController highlighted" width="49%">
 </p>
 
-Point it at a Git repository or a local folder. It indexes Java code, Markdown docs and OpenAPI specs into a vector database, builds a dependency graph of the Java types, and answers questions with a **local LLM** using Retrieval-Augmented Generation (RAG). By default nothing leaves your machine; a hosted model is optional (see below).
+Point it at a Git repository or a local folder. It indexes the code (Java, Kotlin, C#, TypeScript, JavaScript, Python and more), Markdown docs and OpenAPI specs into a vector database, builds a dependency graph of the code, and answers questions with a **local LLM** using Retrieval-Augmented Generation (RAG). By default nothing leaves your machine; a hosted model is optional (see below).
 
 ## Features
 
@@ -27,7 +27,7 @@ Point it at a Git repository or a local folder. It indexes Java code, Markdown d
 - **Hybrid search:** vector similarity plus PostgreSQL full-text search for identifiers such as `processCreationForm` or `owner_id`, merged with Reciprocal Rank Fusion. Each source shows whether it was found by meaning, by name, or both.
 - **Streaming answers:** tokens appear as they are generated over server-sent events, the sources are shown before the first token, and a stop button cancels generation.
 - **Cited answers:** every answer lists its sources with file path, line range, symbol and similarity score. Citations like `[2]` are clickable and open the snippet with line numbers, plus an "Open on GitHub/GitLab" link to the exact lines.
-- **Code graph:** an interactive map of the Java types (extends / implements / uses) or of the packages, with search, dependency direction and depth, dependency-cycle detection and an optional view of test classes. "Show in graph" jumps from a cited source to its type, and "Explain" asks the assistant about the selected type.
+- **Code graph for six languages:** an interactive map of the types (extends / implements / uses) or of the packages of Java, Kotlin, C#, TypeScript, JavaScript and Python, with search, dependency direction and depth, dependency-cycle detection and an optional view of test classes. Files without classes (React components, scripts, function libraries) appear as module nodes. "Show in graph" jumps from a cited source to its type, and "Explain" asks the assistant about the selected node.
 - **Layered guardrails:** prompt-injection attempts are blocked, and off-topic questions ("What is the capital of Turkey?") are rejected instead of being answered from the model's general knowledge.
 - **Scoped search:** ask across all repositories or just one.
 - **Versioned prompts:** prompts are files, and every answer reports which prompt version produced it.
@@ -43,7 +43,7 @@ flowchart LR
     subgraph Indexing ["Indexing (async, once per repo)"]
         A[Git URL / folder] --> B[RepoLoader<br/>JGit clone, file filter]
         B --> C[ChunkingService<br/>Java AST · Markdown · OpenAPI]
-        B --> GR[JavaGraphExtractor<br/>types + references]
+        B --> GR[Graph extractors<br/>Java · Kotlin · C# · TS/JS · Python]
         C --> D[Embedding<br/>nomic-embed-text]
         D --> E[(PostgreSQL<br/>pgvector + full-text)]
         GR --> E
@@ -84,6 +84,23 @@ Chunks larger than about 700 tokens are split again on line boundaries. Each chu
 
 Keyword matches alone never make a question answerable: at least one chunk must pass the similarity threshold, so the "not found" guardrail keeps working. `GET /api/search?mode=vector|hybrid` returns the retrieved chunks without calling the model, which makes the two modes easy to compare.
 
+### One code graph for six languages
+Java is read with JavaParser (a full AST). For the other languages there is no parser dependency: small readers blank out comments and strings (so a class named in a comment is not a reference), find the declarations and where each one ends (braces, or the indentation in Python), and collect the names a type uses. Every language produces the same structure with Java-like names (`package.Type`), so the graph builder, the API and the UI work the same for all of them.
+
+| Language | Nodes | References are found through |
+|---|---|---|
+| Java | classes, interfaces, enums, records, annotations | imports, package, nested types (AST) |
+| Kotlin | classes, interfaces, objects, enums, data classes | package and imports; a supertype with constructor arguments is the superclass |
+| C# | classes, interfaces, structs, enums, records | namespaces and `using`; by naming rule, `IName` is an interface |
+| TypeScript, JavaScript | classes, interfaces, enums, and a **module** node for each file without them (React components, function libraries) | relative imports, `@/` alias, `require`, barrel files (`export { A } from './a'`) |
+| Python | classes (nested ones too), enums, protocols, and a **module** node for each file without classes | relative and absolute `from … import`, `import … as` |
+
+![The code graph of a TypeScript project: module nodes, with the dependencies of one module highlighted](docs/graph-typescript.jpg)
+
+An import can point to a type of a file, or to the file itself (a module of functions), and a reader cannot always tell which, so an import resolves to several candidate names and the repository decides. Imports that match nothing in the repository (libraries) are dropped; an import through a base folder (`components/Button`) is accepted when exactly one type ends with that name. Test files are recognized by folder and file name in every language and hidden by default; minified code and vendored or served files (`vendor/`, `public/`, `static/`, `assets/`) are skipped.
+
+These are approximate readers, not compilers. Dynamic imports, `export *`, wildcard imports in Python and path aliases other than `@/` and `~/` are not followed, and a Kotlin file with only top-level functions has no node. Go, Rust, PHP, Ruby and Swift are not covered yet. A repository that was indexed before its language was supported shows a **Rebuild graph** button (`POST /api/sources/{id}/graph/rebuild`): it takes a few seconds and does not touch the embeddings.
+
 ### Similarity is not relevance: layered guardrails
 Measuring top similarity scores on the indexed Spring PetClinic repo showed something surprising:
 
@@ -112,7 +129,7 @@ Putting the relevance check into the answer prompt itself ("reply NO_ANSWER if�
 | Backend | Java 21, Spring Boot 4.1, Spring AI 2.0, Spring JDBC |
 | LLM / embeddings | [Ollama](https://ollama.com): `qwen2.5-coder:3b` (chat), `nomic-embed-text` (768-dim embeddings) |
 | Database | PostgreSQL 17 + pgvector (HNSW index, cosine distance) + full-text search (GIN index) |
-| Parsing | JavaParser (AST, code graph), SnakeYAML (OpenAPI), JGit (cloning) |
+| Parsing | JavaParser (AST), own readers for the Kotlin, C#, TypeScript, JavaScript and Python graph, SnakeYAML (OpenAPI), JGit (cloning) |
 | Frontend | React 19, TypeScript, Vite, react-markdown, Cytoscape.js (fCoSE layout) |
 | Models | Ollama (default), OpenAI-compatible APIs and Anthropic as optional hosted chat models |
 | Observability | Micrometer, Prometheus endpoint |
@@ -229,6 +246,7 @@ An answer that hits one of the limits ends with a short note saying so.
 | `GET` | `/api/search?q=...&sourceId=1&mode=hybrid` | Retrieval only, without the model; `mode` is `hybrid` or `vector` |
 | `GET` | `/api/sources/{id}/graph?mode=types&tests=false` | Code graph; `mode` is `types` or `packages` |
 | `GET` | `/api/sources/{id}/graph/locate?path=...` | The types declared in a file |
+| `POST` | `/api/sources/{id}/graph/rebuild` | Build the graph again from the files, without re-embedding (`409` while indexing) |
 | `GET` | `/api/info` | The active chat model and whether it runs locally |
 | `GET` | `/actuator/health`, `/actuator/metrics`, `/actuator/prometheus` | Health and metrics |
 
@@ -266,7 +284,7 @@ backend/src/main/java/dev/codebase/assistant/
 ├── source/          # Repositories: REST API, status tracking (repo_source table)
 ├── ingestion/       # Indexing pipeline: clone, walk files, embed, store
 │   └── chunking/    # Java (AST), Markdown, OpenAPI and plain-text chunkers
-├── graph/           # Code graph: type extraction, storage, graph API
+├── graph/           # Code graph: one extractor per language, resolution, storage, graph API
 └── chat/            # RAG: hybrid retrieval, guardrails, prompt, answer limits, streaming
 backend/src/main/resources/prompts/   # Versioned prompts
 frontend/src/                         # React UI (sources sidebar, chat, graph)
@@ -293,19 +311,21 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Metrics:** every guardrail rejection and the latency of rejected questions are counted, on both endpoints.
 - **Model info:** local versus hosted model detection for `/api/info`.
 - **Answer limits:** token, repetition and time limits on a streamed answer.
-- **Code graph:** inheritance and uses resolved through imports and the same package, nested types, edge weights, test classes, unparsable files.
+- **Code graph (Java):** inheritance and uses resolved through imports and the same package, nested types, edge weights, test classes, unparsable files.
+- **Code graph (Kotlin, C#, TypeScript, JavaScript, Python):** a small project per language, with relative imports, barrel files, nested classes, module nodes, test-file detection, comment and string blanking, and minified or vendored files.
 
 ## Roadmap
 
 - [x] Streaming answers
 - [x] Hybrid search: vector + PostgreSQL full-text search, merged with Reciprocal Rank Fusion
-- [x] Code graph of types and packages
+- [x] Code graph of types and packages, for Java, Kotlin, C#, TypeScript, JavaScript and Python
 - [x] CI: tests, lint, build and Docker images on every push
 - [x] One-command start with Docker Compose
 - [x] Hosted chat model profiles (OpenAI-compatible, Anthropic) for fast answers
 - [x] Metrics for latency and guard rejections
 - [ ] Evaluation set (question → expected file) with retrieval hit rate for vector vs. hybrid search, measured in CI
 - [ ] Grafana dashboard for the metrics
+- [ ] Code graph for Go, Rust, PHP, Ruby and Swift, and for Kotlin files with only top-level functions
 
 ## License
 
