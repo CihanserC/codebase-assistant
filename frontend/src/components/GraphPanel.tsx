@@ -403,7 +403,7 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
                     onChange={(e) => setQuery(e.target.value)}
                     onKeyDown={onSearchKey}
                     placeholder={typeMode ? 'Find a class' : 'Find a package'}
-                    aria-label="Find in graph"
+                    aria-label="Find in graph" spellCheck={false}
                   />
                 </label>
                 {typeMode &&

@@ -1,5 +1,10 @@
-# Local infrastructure: PostgreSQL with the pgvector extension + Ollama (local LLM).
-# Start with: docker compose up -d
+# The whole application: docker compose up --build
+#   open http://localhost:3000
+#
+# Only the infrastructure, with the backend and frontend run from source (see README):
+#   docker compose up -d postgres ollama
+#
+# For fast answers from a hosted model, see .env.example.
 services:
   postgres:
     image: pgvector/pgvector:pg17
@@ -24,6 +29,44 @@ services:
       - "127.0.0.1:11434:11434"
     volumes:
       - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 20
+
+  backend:
+    build: ./backend
+    container_name: assistant-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    environment:
+      # Inside the container the backend must listen on all interfaces; the port is only published on localhost
+      SERVER_ADDRESS: 0.0.0.0
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/assistant
+      SPRING_AI_OLLAMA_BASE_URL: http://ollama:11434
+      # Optional hosted chat model: "openai" or "anthropic" (see .env.example); empty = local Ollama
+      SPRING_PROFILES_ACTIVE: ${ASSISTANT_PROFILE:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+    volumes:
+      # Local folders to index: put them in ./repos and add "/repos/<folder>" in the UI
+      - ${REPOS_DIR:-./repos}:/repos:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  frontend:
+    build: ./frontend
+    container_name: assistant-frontend
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:3000:80"
 
 volumes:
   pgdata:

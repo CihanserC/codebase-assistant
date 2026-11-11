@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, type RepoSource } from '../api'
+import { api, providerName, type ModelInfo, type RepoSource } from '../api'
 import { timeAgo } from '../format'
 import { LogoMark, MoonIcon, RefreshIcon, RepoIcon, SunIcon, TrashIcon } from './icons'
 
@@ -8,11 +8,12 @@ interface Props {
   selectedId: number | null
   onSelect: (id: number | null) => void
   onChanged: () => void
+  model: ModelInfo | null
   theme: 'light' | 'dark'
   onToggleTheme: () => void
 }
 
-export function SourcesPanel({ sources, selectedId, onSelect, onChanged, theme, onToggleTheme }: Props) {
+export function SourcesPanel({ sources, selectedId, onSelect, onChanged, model, theme, onToggleTheme }: Props) {
   const [location, setLocation] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -55,7 +56,7 @@ export function SourcesPanel({ sources, selectedId, onSelect, onChanged, theme, 
       <form className="add-form" onSubmit={add}>
         <label htmlFor="location">Add a repository</label>
         <div className="add-row">
-          <input
+          <input spellCheck={false}
             id="location"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
@@ -97,7 +98,10 @@ export function SourcesPanel({ sources, selectedId, onSelect, onChanged, theme, 
 
       <footer className="sidebar-footer">
         <span className="local-badge">
-          <span className="pulse" /> Local LLM · Ollama
+          <span className="pulse" />{' '}
+          {model && !model.local
+            ? `Hosted · ${providerName(model.chatProvider)} ${model.chatModel}`
+            : 'Local LLM · Ollama'}
         </span>
         <button
           className="icon-button"

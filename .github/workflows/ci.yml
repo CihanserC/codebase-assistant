@@ -42,3 +42,12 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+
+  docker:
+    name: Docker images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Keeps the Dockerfiles and docker-compose.yml honest: `docker compose up --build` must keep working
+      - run: docker compose config -q
+      - run: docker compose build

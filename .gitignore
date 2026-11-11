@@ -7,3 +7,7 @@ target/
 
 # Personal notes (kept locally, not in the repo)
 docs/OGRENME-NOTLARI.md
+
+# Local settings and folders to index with docker compose
+.env
+/repos/

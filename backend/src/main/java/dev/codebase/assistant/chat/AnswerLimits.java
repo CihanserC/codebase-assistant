@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 /**
  * Bounds on a generated answer, each ending the answer with a note instead of silently:
  * <ul>
- * <li>a token limit, passed to the model; Ollama reports "length" as the finish reason when it was reached</li>
+ * <li>a token limit, passed to the model; the finish reason tells when it was reached</li>
  * <li>loop detection: small models sometimes repeat the same text until the limit, so that is stopped early</li>
  * <li>a time limit for the whole answer</li>
  * </ul>
@@ -49,7 +49,7 @@ public class AnswerLimits {
 		this.timeout = Duration.ofSeconds(timeoutSeconds);
 	}
 
-	/** The most tokens one answer may have (the model's num_predict). */
+	/** The most tokens one answer may have (sent to the model as its output limit). */
 	public int maxTokens() {
 		return maxTokens;
 	}
@@ -68,12 +68,17 @@ public class AnswerLimits {
 			String token = response.getResult().getOutput().getText();
 			String finishReason = response.getResult().getMetadata().getFinishReason();
 			Flux<String> text = token == null || token.isEmpty() ? Flux.empty() : Flux.just(token);
-			if ("length".equalsIgnoreCase(finishReason)) {
+			if (hitTokenLimit(finishReason)) {
 				log.info("An answer reached the token limit");
 				return text.concatWith(Flux.just(CUT_OFF));
 			}
 			return text;
 		});
+	}
+
+	/** Ollama and OpenAI report "length", Anthropic "max_tokens". */
+	static boolean hitTokenLimit(String finishReason) {
+		return "length".equalsIgnoreCase(finishReason) || "max_tokens".equalsIgnoreCase(finishReason);
 	}
 
 	static Flux<String> stopLoops(Flux<String> tokens) {

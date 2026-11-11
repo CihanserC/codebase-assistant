@@ -83,7 +83,21 @@ export interface GraphView {
   edges: GraphEdge[]
 }
 
+/** Which model answers; "local" is false when a hosted model gets the questions and the code snippets. */
+export interface ModelInfo {
+  chatProvider: string
+  chatModel: string
+  local: boolean
+}
+
+const PROVIDER_NAMES: Record<string, string> = { ollama: 'Ollama', openai: 'OpenAI', anthropic: 'Anthropic' }
+
+export function providerName(provider: string): string {
+  return PROVIDER_NAMES[provider] ?? provider
+}
+
 export const api = {
+  getInfo: () => request<ModelInfo>('/api/info'),
   listSources: () => request<RepoSource[]>('/api/sources'),
   addSource: (location: string) =>
     request<RepoSource>('/api/sources', { method: 'POST', body: JSON.stringify({ location }) }),

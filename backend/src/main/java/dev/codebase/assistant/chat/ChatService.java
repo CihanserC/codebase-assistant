@@ -4,15 +4,19 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import dev.codebase.assistant.chat.HybridRetriever.Hit;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.ollama.api.OllamaChatOptions;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
@@ -24,6 +28,10 @@ import reactor.core.publisher.Flux;
  * Guardrails, in order: input cleaning and an injection filter ({@link PromptGuard}), a similarity threshold, a
  * topic guard that also recognizes attacks, a prompt that keeps the question and the snippets in tagged data blocks,
  * and an output check for the system prompt's marker.
+ * <p>
+ * Metrics (Micrometer, see /actuator/metrics and /actuator/prometheus): {@code assistant.answer.latency} (tag outcome:
+ * answered, rejected, error, cancelled), {@code assistant.answer.first_token}, {@code assistant.retrieval},
+ * {@code assistant.topic.guard} (tag label) and {@code assistant.guard.rejections} (tag reason).
  */
 @Service
 public class ChatService {
@@ -103,7 +111,12 @@ public class ChatService {
 
 	private final AnswerLimits limits;
 
+	private final MeterRegistry meters;
+
+	private final double temperature;
+
 	public ChatService(ChatClient.Builder chatClientBuilder, HybridRetriever retriever, AnswerLimits limits,
+			MeterRegistry meters, @Value("${assistant.answer.temperature:0.1}") double temperature,
 			@Value("${assistant.prompt.system}") Resource systemPrompt,
 			@Value("${assistant.prompt.topic-guard}") Resource topicGuardPrompt,
 			@Value("${assistant.prompt.version}") String promptVersion) {
@@ -113,36 +126,80 @@ public class ChatService {
 		this.topicGuardPrompt = topicGuardPrompt;
 		this.promptVersion = promptVersion;
 		this.limits = limits;
+		this.meters = meters;
+		this.temperature = temperature;
 	}
 
 	public ChatAnswer ask(ChatRequest request) {
 		long started = System.currentTimeMillis();
-		String question = PromptGuard.clean(request.question());
-		Retrieval retrieval = retrieve(question, request.sourceId());
-		if (retrieval.documents().isEmpty()) {
-			return new ChatAnswer(messageFor(retrieval.guard()), List.of(), false, retrieval.guard(), promptVersion,
-					System.currentTimeMillis() - started);
+		long startedNanos = System.nanoTime();
+		try {
+			String question = PromptGuard.clean(request.question());
+			Retrieval retrieval = retrieve(question, request.sourceId());
+			if (retrieval.documents().isEmpty()) {
+				time("assistant.answer.latency", startedNanos, "outcome", "rejected");
+				return new ChatAnswer(messageFor(retrieval.guard()), List.of(), false, retrieval.guard(), promptVersion,
+						System.currentTimeMillis() - started);
+			}
+			List<Document> documents = retrieval.documents();
+
+			// The same pipeline as the stream, so the limits and the leak check behave the same on both endpoints
+			String answer = String.join("", answer(question, documents).collectList().block()).strip();
+
+			long latency = System.currentTimeMillis() - started;
+			time("assistant.answer.latency", startedNanos, "outcome", "answered");
+			log.info("Answered with {} chunks in {} ms", documents.size(), latency);
+			return new ChatAnswer(answer, toSourceRefs(retrieval.hits()), true, null, promptVersion, latency);
 		}
-		List<Document> documents = retrieval.documents();
-
-		// The same pipeline as the stream, so the limits and the leak check behave the same on both endpoints
-		String answer = String.join("", answer(question, documents).collectList().block()).strip();
-
-		long latency = System.currentTimeMillis() - started;
-		log.info("Answered with {} chunks in {} ms", documents.size(), latency);
-		return new ChatAnswer(answer, toSourceRefs(retrieval.hits()), true, null, promptVersion, latency);
+		catch (RuntimeException ex) {
+			time("assistant.answer.latency", startedNanos, "outcome", "error");
+			throw ex;
+		}
 	}
 
 	/** Same pipeline as {@link #ask}, but the answer is streamed token by token. */
 	public AnswerStream askStream(ChatRequest request) {
+		long startedNanos = System.nanoTime();
 		String question = PromptGuard.clean(request.question());
-		Retrieval retrieval = retrieve(question, request.sourceId());
+		Retrieval retrieval;
+		try {
+			retrieval = retrieve(question, request.sourceId());
+		}
+		catch (RuntimeException ex) {
+			time("assistant.answer.latency", startedNanos, "outcome", "error");
+			throw ex;
+		}
 		if (retrieval.documents().isEmpty()) {
+			time("assistant.answer.latency", startedNanos, "outcome", "rejected");
 			return new AnswerStream(List.of(), false, retrieval.guard(), promptVersion,
 					Flux.just(messageFor(retrieval.guard())));
 		}
 		List<Document> documents = retrieval.documents();
-		return new AnswerStream(toSourceRefs(retrieval.hits()), true, null, promptVersion, answer(question, documents));
+		AtomicBoolean firstToken = new AtomicBoolean();
+		Flux<String> tokens = answer(question, documents).doOnNext(token -> {
+			if (firstToken.compareAndSet(false, true)) {
+				time("assistant.answer.first_token", startedNanos);
+			}
+		})
+			.doOnComplete(() -> time("assistant.answer.latency", startedNanos, "outcome", "answered"))
+			.doOnError(ex -> time("assistant.answer.latency", startedNanos, "outcome", "error"))
+			.doOnCancel(() -> time("assistant.answer.latency", startedNanos, "outcome", "cancelled"));
+		return new AnswerStream(toSourceRefs(retrieval.hits()), true, null, promptVersion, tokens);
+	}
+
+	/** Records how long something took since startedNanos, as a timer with a percentile histogram. */
+	private void time(String name, long startedNanos, String... tags) {
+		Timer.builder(name)
+			.tags(tags)
+			.publishPercentileHistogram()
+			.register(meters)
+			.record(System.nanoTime() - startedNanos, TimeUnit.NANOSECONDS);
+	}
+
+	/** Counts a question that the guardrails stopped, by reason. */
+	private Retrieval reject(String guard) {
+		meters.counter("assistant.guard.rejections", "reason", guard).increment();
+		return Retrieval.blocked(guard);
 	}
 
 	/** The generated answer: within the token, loop and time limits, and stopped if it leaks the system prompt. */
@@ -155,33 +212,37 @@ public class ChatService {
 	private Retrieval retrieve(String question, Long sourceId) {
 		// 1. Guardrail: known injection phrasings never reach the model. Only the length is logged, not the text.
 		if (question.isEmpty()) {
-			return Retrieval.blocked(Guard.NO_CONTEXT);
+			return reject(Guard.NO_CONTEXT);
 		}
 		if (PromptGuard.looksLikeInjection(question)) {
 			log.warn("Blocked a question that looks like prompt injection (length={})", question.length());
-			return Retrieval.blocked(Guard.INJECTION);
+			return reject(Guard.INJECTION);
 		}
 
 		// 2. Retrieval: vector search, plus a keyword search when the question names identifiers
+		long retrievalStarted = System.nanoTime();
 		List<Hit> hits = retriever.search(question, sourceId);
+		time("assistant.retrieval", retrievalStarted);
 		List<Document> documents = hits.stream().map(Hit::document).toList();
 
 		// 3. Guardrail: nothing semantically similar enough -> don't let the model guess
 		if (documents.isEmpty()) {
 			log.info("No context found (question length={})", question.length());
-			return Retrieval.blocked(Guard.NO_CONTEXT);
+			return reject(Guard.NO_CONTEXT);
 		}
 
 		// 4. Guardrail: similarity is not relevance. A Turkish question about anything is "similar" to a
 		// Turkish translation file, so a cheap one-word classification decides if the question is about code.
+		long guardStarted = System.nanoTime();
 		String label = classify(question, documents);
+		time("assistant.topic.guard", guardStarted, "label", label);
 		if ("ATTACK".equals(label)) {
 			log.warn("Topic guard flagged a question as an attack (length={})", question.length());
-			return Retrieval.blocked(Guard.INJECTION);
+			return reject(Guard.INJECTION);
 		}
 		if ("OTHER".equals(label)) {
 			log.info("Rejected off-topic question (length={})", question.length());
-			return Retrieval.blocked(Guard.OFF_TOPIC);
+			return reject(Guard.OFF_TOPIC);
 		}
 		return new Retrieval(hits, null);
 	}
@@ -191,7 +252,7 @@ public class ChatService {
 		return chatClient.prompt()
 			.system(systemPrompt)
 			.user(userMessage(question, documents))
-			.options(OllamaChatOptions.builder().numPredict(limits.maxTokens()));
+			.options(ChatOptions.builder().temperature(temperature).maxTokens(limits.maxTokens()));
 	}
 
 	/**
@@ -206,7 +267,7 @@ public class ChatService {
 		String reply = chatClient.prompt()
 			.system(topicGuardPrompt)
 			.user(topicGuardMessage(question, files))
-			.options(OllamaChatOptions.builder().temperature(0.0).numPredict(5))
+			.options(ChatOptions.builder().temperature(0.0).maxTokens(5))
 			.call()
 			.content();
 		String label = reply == null ? "" : reply.strip().toUpperCase(Locale.ROOT);

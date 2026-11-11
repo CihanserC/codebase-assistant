@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { api, type RepoSource, type SourceRef } from './api'
+import { api, type ModelInfo, type RepoSource, type SourceRef } from './api'
 import { ChatPanel, type ChatHandle } from './components/ChatPanel'
 import type { GraphFocus } from './components/GraphPanel'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -42,6 +42,7 @@ function save(key: string, value: string) {
 
 export default function App() {
   const [sources, setSources] = useState<RepoSource[]>([])
+  const [model, setModel] = useState<ModelInfo | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [view, setView] = useState<View>(initialView)
@@ -55,6 +56,10 @@ export default function App() {
   useEffect(() => {
     refresh()
   }, [refresh])
+
+  useEffect(() => {
+    api.getInfo().then(setModel).catch(() => setModel(null))
+  }, [])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -97,6 +102,7 @@ export default function App() {
         selectedId={selectedId}
         onSelect={setSelectedId}
         onChanged={refresh}
+        model={model}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
@@ -104,6 +110,7 @@ export default function App() {
         sourceId={selectedId}
         scopeName={selected?.name ?? 'all repositories'}
         repos={sources}
+        model={model}
         tabs={tabs}
         hidden={view !== 'chat'}
         ref={chat}

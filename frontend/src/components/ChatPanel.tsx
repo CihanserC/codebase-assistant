@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
-import { api, type RepoSource, type SourceRef } from '../api'
+import { api, providerName, type ModelInfo, type RepoSource, type SourceRef } from '../api'
 import { Answer, type AnswerData } from './Answer'
 import { LayersIcon, LogoMark, PlusIcon, SendIcon, StopIcon } from './icons'
 
@@ -43,6 +43,7 @@ interface Props {
   sourceId: number | null
   scopeName: string
   repos: RepoSource[]
+  model: ModelInfo | null
   tabs: ReactNode
   /** Hidden instead of unmounted, so an answer keeps streaming while the graph is shown */
   hidden: boolean
@@ -50,7 +51,7 @@ interface Props {
   onShowInGraph: (source: SourceRef) => void
 }
 
-export function ChatPanel({ sourceId, scopeName, repos, tabs, hidden, ref, onShowInGraph }: Props) {
+export function ChatPanel({ sourceId, scopeName, repos, model, tabs, hidden, ref, onShowInGraph }: Props) {
   const [messages, setMessages] = useState<Message[]>(loadMessages)
   const [question, setQuestion] = useState('')
   const abort = useRef<AbortController | null>(null)
@@ -247,8 +248,10 @@ export function ChatPanel({ sourceId, scopeName, repos, tabs, hidden, ref, onSho
           )}
         </div>
         <p className="composer-hint">
-          <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line · runs locally, nothing leaves
-          your machine
+          <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line ·{' '}
+          {model && !model.local
+            ? `answered by ${providerName(model.chatProvider)}: your question and the code snippets are sent there`
+            : 'runs locally, nothing leaves your machine'}
         </p>
       </form>
     </main>
