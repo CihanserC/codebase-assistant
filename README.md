@@ -15,7 +15,7 @@
 
 <p>
   <img src="docs/screenshot.jpg" alt="An answer about Spring PetClinic with cited source snippets" width="49%">
-  <img src="docs/graph.jpg" alt="The code graph with the dependencies of OwnerController highlighted" width="49%">
+  <img src="docs/graph.jpg" alt="The code graph of Spring PetClinic: one box per category with the folders inside, and one arrow per pair of boxes" width="49%">
 </p>
 
 Point it at a Git repository or a local folder. It indexes the code (Java, Kotlin, C#, TypeScript, JavaScript, Python and more), Markdown docs and OpenAPI specs into a vector database, builds a dependency graph of the code, and answers questions with a **local LLM** using Retrieval-Augmented Generation (RAG). By default nothing leaves your machine; a hosted model is optional (see below).
@@ -27,7 +27,7 @@ Point it at a Git repository or a local folder. It indexes the code (Java, Kotli
 - **Hybrid search:** vector similarity plus PostgreSQL full-text search for identifiers such as `processCreationForm` or `owner_id`, merged with Reciprocal Rank Fusion. Each source shows whether it was found by meaning, by name, or both.
 - **Streaming answers:** tokens appear as they are generated over server-sent events, the sources are shown before the first token, and a stop button cancels generation.
 - **Cited answers:** every answer lists its sources with file path, line range, symbol and similarity score. Citations like `[2]` are clickable and open the snippet with line numbers, plus an "Open on GitHub/GitLab" link to the exact lines.
-- **Code graph for six languages:** an interactive map of the types (extends / implements / uses) or of the packages of Java, Kotlin, C#, TypeScript, JavaScript and Python, with search, dependency direction and depth, dependency-cycle detection and an optional view of test classes. Files without classes (React components, scripts, function libraries) appear as module nodes. "Show in graph" jumps from a cited source to its type, and "Explain" asks the assistant about the selected node.
+- **Code graph for six languages:** an interactive map of the types (extends / implements / uses) or of the packages of Java, Kotlin, C#, TypeScript, JavaScript and Python, in a layered folder diagram with categories, nested boxes and one arrow per pair of boxes (or as a force-directed map), with search, dependency direction and depth, dependency-cycle detection, an optional view of test classes, right-drag panning and a lock for rearranging nodes. Files without classes (React components, scripts, function libraries) appear as module nodes. "Show in graph" jumps from a cited source to its type, and "Explain" asks the assistant about the selected node.
 - **Layered guardrails:** prompt-injection attempts are blocked, and off-topic questions ("What is the capital of Turkey?") are rejected instead of being answered from the model's general knowledge.
 - **Scoped search:** ask across all repositories or just one.
 - **Versioned prompts:** prompts are files, and every answer reports which prompt version produced it.
@@ -101,6 +101,18 @@ An import can point to a type of a file, or to the file itself (a module of func
 
 These are approximate readers, not compilers. Dynamic imports, `export *`, wildcard imports in Python and path aliases other than `@/` and `~/` are not followed, and a Kotlin file with only top-level functions has no node. Go, Rust, PHP, Ruby and Swift are not covered yet. A repository that was indexed before its language was supported shows a **Rebuild graph** button (`POST /api/sources/{id}/graph/rebuild`): it takes a few seconds and does not touch the embeddings.
 
+### A graph you can read
+Hundreds of types and references are a hairball unless the picture adds structure. The default **By folder** view does this:
+
+- **Categories instead of 60 colors:** the first folder below the common prefix is the category (`core`, `car`, `garage`, â€¦). The eleven largest get a color, the rest share a gray "other"; the legend lists them with their size, and a click highlights one.
+- **Nested boxes** follow the folder structure; a folder that holds nothing itself is merged with the single folder inside it.
+- **Layered, not random:** the boxes are laid out by dependency with ELK, level by level (entry points on top, what everyone uses at the bottom). A dependency between two types in different boxes is lifted to the two sibling boxes it connects, so every level is ordered, not only the classes. The same repository always gives the same picture, in about a second for 200 types.
+- **One arrow per pair of boxes**, in the color of the box it leaves, instead of hundreds of lines across the picture. The single references appear when you hover or select a node. Inheritance and references inside a box stay visible.
+- **Right-drag pans, the wheel zooms.** Dragging the empty background does nothing, so the graph does not slide away by accident.
+- **A lock for editing:** locked (the default) nodes cannot be moved; unlocked, you can drag them, and the arrangement is remembered per repository and view in the browser. "Reset layout" returns to the automatic one.
+
+The other views suit other questions: **Classes** is a force-directed map of every type, and **Packages** is the overview of package dependencies, in a layered or a free layout.
+
 ### Similarity is not relevance: layered guardrails
 Measuring top similarity scores on the indexed Spring PetClinic repo showed something surprising:
 
@@ -130,7 +142,7 @@ Putting the relevance check into the answer prompt itself ("reply NO_ANSWER ifâ€
 | LLM / embeddings | [Ollama](https://ollama.com): `qwen2.5-coder:3b` (chat), `nomic-embed-text` (768-dim embeddings) |
 | Database | PostgreSQL 17 + pgvector (HNSW index, cosine distance) + full-text search (GIN index) |
 | Parsing | JavaParser (AST), own readers for the Kotlin, C#, TypeScript, JavaScript and Python graph, SnakeYAML (OpenAPI), JGit (cloning) |
-| Frontend | React 19, TypeScript, Vite, react-markdown, Cytoscape.js (fCoSE layout) |
+| Frontend | React 19, TypeScript, Vite, react-markdown, Cytoscape.js (ELK layered and fCoSE force layouts) |
 | Models | Ollama (default), OpenAI-compatible APIs and Anthropic as optional hosted chat models |
 | Observability | Micrometer, Prometheus endpoint |
 | Infrastructure | Docker and Docker Compose, nginx, GitHub Actions |
