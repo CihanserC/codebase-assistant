@@ -10,6 +10,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import dev.codebase.assistant.graph.GraphBuilder;
+import dev.codebase.assistant.graph.GraphBuilder.Graph;
+import dev.codebase.assistant.graph.GraphRepository;
+import dev.codebase.assistant.graph.JavaGraphExtractor;
 import dev.codebase.assistant.ingestion.RepoLoader.Workspace;
 import dev.codebase.assistant.ingestion.chunking.ChunkingService;
 import dev.codebase.assistant.ingestion.chunking.CodeChunk;
@@ -45,17 +49,22 @@ public class IngestionService {
 
 	private final VectorStore vectorStore;
 
+	private final GraphRepository graphs;
+
+	private final JavaGraphExtractor graphExtractor = new JavaGraphExtractor();
+
 	private final int maxFiles;
 
 	private final long maxFileBytes;
 
 	public IngestionService(SourceRepository sources, RepoLoader loader, ChunkingService chunking,
-			VectorStore vectorStore, @Value("${assistant.ingestion.max-files}") int maxFiles,
+			VectorStore vectorStore, GraphRepository graphs, @Value("${assistant.ingestion.max-files}") int maxFiles,
 			@Value("${assistant.ingestion.max-file-bytes}") long maxFileBytes) {
 		this.sources = sources;
 		this.loader = loader;
 		this.chunking = chunking;
 		this.vectorStore = vectorStore;
+		this.graphs = graphs;
 		this.maxFiles = maxFiles;
 		this.maxFileBytes = maxFileBytes;
 	}
@@ -77,6 +86,8 @@ public class IngestionService {
 			deleteChunks(sourceId); // re-indexing replaces the old chunks
 			List<Path> files = loader.listFiles(workspace.root(), maxFiles, maxFileBytes);
 			log.info("Indexing {} ({} files)", source.name(), files.size());
+			// Parsing is cheap and embedding is slow, so the graph is ready long before the chunks are
+			buildGraph(sourceId, workspace.root(), files);
 
 			List<Document> batch = new ArrayList<>();
 			int chunkCount = 0;
@@ -85,7 +96,7 @@ public class IngestionService {
 				if (content == null || content.isBlank()) {
 					continue;
 				}
-				String path = workspace.root().relativize(file).toString().replace('\\', '/');
+				String path = relativePath(workspace.root(), file);
 				for (CodeChunk chunk : chunking.chunk(path, content)) {
 					batch.add(toDocument(source, chunk));
 					if (batch.size() == BATCH_SIZE) {
@@ -108,6 +119,31 @@ public class IngestionService {
 			log.error("Indexing {} failed", source.name(), ex);
 			sources.markFailed(sourceId, ex.getMessage());
 		}
+	}
+
+	/** A broken graph must not fail the indexing, so errors are only logged. */
+	private void buildGraph(long sourceId, Path root, List<Path> files) {
+		try {
+			GraphBuilder builder = new GraphBuilder();
+			for (Path file : files) {
+				if (file.getFileName().toString().endsWith(".java")) {
+					String content = readText(file);
+					if (content != null) {
+						builder.add(graphExtractor.extract(relativePath(root, file), content));
+					}
+				}
+			}
+			Graph graph = builder.build();
+			graphs.replace(sourceId, graph);
+			log.info("Code graph: {} types, {} edges", graph.nodes().size(), graph.edges().size());
+		}
+		catch (RuntimeException ex) {
+			log.warn("Building the code graph failed", ex);
+		}
+	}
+
+	private static String relativePath(Path root, Path file) {
+		return root.relativize(file).toString().replace('\\', '/');
 	}
 
 	public void deleteChunks(long sourceId) {

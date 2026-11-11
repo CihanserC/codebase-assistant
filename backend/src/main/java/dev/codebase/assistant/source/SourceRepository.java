@@ -34,10 +34,17 @@ public class SourceRepository {
 			.single();
 	}
 
-	public void markIndexing(long id) {
-		jdbc.sql("UPDATE repo_source SET status = ?, error = NULL, file_count = 0, chunk_count = 0 WHERE id = ?")
-			.params(SourceStatus.INDEXING.name(), id)
-			.update();
+	/**
+	 * Claims the source for indexing in one statement, so two requests at the same time cannot both start a job.
+	 *
+	 * @return false if the source is already being indexed (or does not exist)
+	 */
+	public boolean markIndexing(long id) {
+		return jdbc
+			.sql("UPDATE repo_source SET status = ?, error = NULL, file_count = 0, chunk_count = 0 "
+					+ "WHERE id = ? AND status <> ?")
+			.params(SourceStatus.INDEXING.name(), id, SourceStatus.INDEXING.name())
+			.update() == 1;
 	}
 
 	public void updateProgress(long id, int fileCount, int chunkCount) {

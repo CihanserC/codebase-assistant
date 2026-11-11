@@ -1,5 +1,5 @@
 {
-  "name": "frontend",
+  "name": "codebase-assistant-frontend",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,6 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "cytoscape": "^3.35.0",
+    "cytoscape-fcose": "^2.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0"
