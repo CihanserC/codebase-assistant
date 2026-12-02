@@ -1,0 +1,558 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Core } from 'cytoscape'
+import cytoscape from '../cytoscapeSetup'
+import { api, getOverview, type Overview, type OverviewView, type RepoSource, type TypeMetrics } from '../api'
+import { fileUrl, timeAgo } from '../format'
+import { ChatIcon, ExternalIcon, RefreshIcon, SearchIcon } from './icons'
+
+interface Props {
+  source: RepoSource | undefined
+  theme: 'light' | 'dark'
+  /** Asks a question about something on the page in the chat */
+  onAsk: (question: string) => void
+  onSourcesChanged: () => void
+}
+
+type Entity = Overview['entities'][number]
+
+/**
+ * What a repository is made of, at a glance: its stack, where it starts, its HTTP endpoints, its data model and
+ * the structure of its code graph. Everything here is read from the files, without a model.
+ */
+export default function OverviewPanel({ source, theme, onAsk, onSourcesChanged }: Props) {
+  const key = source ? `${source.id}|${source.indexedAt}|${source.graphBuiltAt}` : null
+  const [result, setResult] = useState<{ key: string; view: OverviewView | null; error: string | null } | null>(null)
+  const [revision, setRevision] = useState(0)
+
+  useEffect(() => {
+    if (!source || !key) return
+    let cancelled = false
+    getOverview(source.id)
+      .then((view) => !cancelled && setResult({ key, view, error: null }))
+      .catch((e: Error) => !cancelled && setResult({ key, view: null, error: e.message }))
+    return () => {
+      cancelled = true
+    }
+    // revision reloads after a rebuild
+  }, [key, source, revision])
+
+  const current = result && result.key === key ? result : null
+
+  if (!source) return <Empty title="Pick a repository" text="The overview shows one repository at a time." />
+  if (!current) return <Empty title="Reading the repository…" />
+  if (current.error) return <Empty title="Could not load the overview" text={current.error} />
+  const view = current.view!
+
+  return (
+    <main className="overview">
+      <header className="overview-head">
+        <div>
+          <span className="section-label">Overview</span>
+          <h2>{source.name}</h2>
+          {current.view?.builtAt && <span className="muted-note">Read from the files {timeAgo(current.view.builtAt)}</span>}
+        </div>
+        <button className="ghost-button" onClick={() => onAsk('What are the main components of this project and how do they fit together?')}>
+          <ChatIcon /> Explain the architecture
+        </button>
+      </header>
+
+      {view.overview ? (
+        <>
+          <Stack overview={view.overview} />
+          <EntryPoints overview={view.overview} source={source} />
+          <Endpoints overview={view.overview} source={source} onAsk={onAsk} />
+          <DataModel overview={view.overview} source={source} theme={theme} onAsk={onAsk} />
+        </>
+      ) : (
+        <Rebuild
+          source={source}
+          onDone={() => {
+            onSourcesChanged()
+            setRevision((r) => r + 1)
+          }}
+        />
+      )}
+      <Structure view={view} source={source} onAsk={onAsk} />
+    </main>
+  )
+}
+
+function Empty({ title, text }: { title: string; text?: string }) {
+  return (
+    <main className="overview">
+      <div className="graph-empty">
+        <h2>{title}</h2>
+        {text && <p>{text}</p>}
+      </div>
+    </main>
+  )
+}
+
+function Rebuild({ source, onDone }: { source: RepoSource; onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const working = source.status === 'INDEXING' || source.status === 'PENDING'
+  return (
+    <section className="overview-section">
+      <h3>No overview yet</h3>
+      <p className="muted-note">
+        This repository was indexed before overviews existed. Reading it again takes a few seconds and keeps the index.
+      </p>
+      <button
+        className="ghost-button"
+        disabled={busy || working}
+        onClick={async () => {
+          setBusy(true)
+          setError(null)
+          try {
+            await api.rebuildGraph(source.id)
+            onDone()
+          } catch (e) {
+            setError((e as Error).message)
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        <RefreshIcon /> {busy ? 'Reading…' : 'Read the repository'}
+      </button>
+      {error && <p className="error">{error}</p>}
+    </section>
+  )
+}
+
+/** A link to the file on GitHub/GitLab when the repository is hosted there, else the plain path */
+function FileRef({ source, path, line }: { source: RepoSource; path: string; line?: number }) {
+  const url = fileUrl(source.location, path, line ?? null, line ?? null, source.commitSha)
+  const label = `${path}${line ? `:${line}` : ''}`
+  return url ? (
+    <a className="file-ref" href={url} target="_blank" rel="noreferrer" title={label}>
+      <bdi>{label}</bdi> <ExternalIcon />
+    </a>
+  ) : (
+    <span className="file-ref" title={label}>
+      <bdi>{label}</bdi>
+    </span>
+  )
+}
+
+function Stack({ overview }: { overview: Overview }) {
+  const total = overview.languages.reduce((sum, l) => sum + l.lines, 0)
+  const shown = overview.languages.filter((l) => l.lines / Math.max(total, 1) >= 0.005).slice(0, 10)
+  return (
+    <section className="overview-section">
+      <h3>Stack</h3>
+      {total > 0 && (
+        <>
+          <div className="lang-bar" role="img" aria-label="Lines per language">
+            {shown.map((l, i) => (
+              <span key={l.name} style={{ flexGrow: l.lines, background: `var(--line-${LANGUAGE_LINES[i % LANGUAGE_LINES.length]})` }} />
+            ))}
+          </div>
+          <ul className="lang-legend">
+            {shown.map((l, i) => (
+              <li key={l.name}>
+                <span className="swatch" style={{ background: `var(--line-${LANGUAGE_LINES[i % LANGUAGE_LINES.length]})` }} />
+                {l.name} <span className="muted-note">{Math.round((l.lines / total) * 100)}% · {l.files} files</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="chip-rows">
+        {overview.frameworks.length > 0 && (
+          <div>
+            <span className="section-label">Frameworks and libraries</span>
+            <div className="chips">
+              {overview.frameworks.map((f) => (
+                <span key={f} className="chip">
+                  {f}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        {overview.infrastructure.length > 0 && (
+          <div>
+            <span className="section-label">Infrastructure</span>
+            <div className="chips">
+              {overview.infrastructure.map((f) => (
+                <span key={f} className="chip outline">
+                  {f}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        {overview.buildFiles.length > 0 && (
+          <div>
+            <span className="section-label">Build files</span>
+            <div className="chips">
+              {overview.buildFiles.map((b) => (
+                <span key={b.path} className="chip outline" title={`${b.dependencies.length} dependencies`}>
+                  {b.path} <span className="muted-note">{b.ecosystem}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+const LANGUAGE_LINES = ['blue', 'orange', 'green', 'purple', 'red', 'cyan', 'brown', 'lime', 'magenta', 'slate']
+
+function EntryPoints({ overview, source }: { overview: Overview; source: RepoSource }) {
+  if (overview.entryPoints.length === 0) return null
+  return (
+    <section className="overview-section">
+      <h3>
+        Entry points <span className="sources-count">{overview.entryPoints.length}</span>
+      </h3>
+      <ul className="plain-list">
+        {overview.entryPoints.map((e, i) => (
+          <li key={i}>
+            <span className="match-badge">{e.kind}</span> <strong>{e.name}</strong>{' '}
+            <FileRef source={source} path={e.path} line={e.line} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Endpoints({ overview, source, onAsk }: { overview: Overview; source: RepoSource; onAsk: (q: string) => void }) {
+  const [query, setQuery] = useState('')
+  if (overview.endpoints.length === 0) return null
+  const needle = query.trim().toLowerCase()
+  const shown = overview.endpoints.filter(
+    (e) => !needle || `${e.method} ${e.path} ${e.handler}`.toLowerCase().includes(needle),
+  )
+  return (
+    <section className="overview-section">
+      <div className="section-head">
+        <h3>
+          HTTP endpoints <span className="sources-count">{overview.endpoints.length}</span>
+        </h3>
+        <label className="filter">
+          <SearchIcon />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter" aria-label="Filter endpoints" />
+        </label>
+      </div>
+      <div className="table-scroll">
+        <table className="ov-table">
+          <thead>
+            <tr>
+              <th>Method</th>
+              <th>Path</th>
+              <th>Handler</th>
+              <th>File</th>
+              <th aria-label="Ask" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((e, i) => (
+              <tr key={i}>
+                <td>
+                  <span className={`method method-${e.method.toLowerCase()}`}>{e.method}</span>
+                </td>
+                <td className="mono">{e.path}</td>
+                <td className="mono">{e.handler}</td>
+                <td>
+                  <FileRef source={source} path={e.file} line={e.line} />
+                </td>
+                <td>
+                  <button
+                    className="icon-button"
+                    title="Ask about this endpoint"
+                    onClick={() => onAsk(`What does the endpoint ${e.method} ${e.path} (${e.handler}) do, step by step?`)}
+                  >
+                    <ChatIcon />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+function DataModel({
+  overview,
+  source,
+  theme,
+  onAsk,
+}: {
+  overview: Overview
+  source: RepoSource
+  theme: 'light' | 'dark'
+  onAsk: (q: string) => void
+}) {
+  // Persisted classes win over tables: a project with JPA entities shows those, not its schema.sql
+  const classes = overview.entities.filter((e) => e.kind !== 'sql')
+  const entities = classes.length > 0 ? classes : overview.entities
+  const [selected, setSelected] = useState<string | null>(null)
+  if (entities.length === 0) return null
+  const detail = entities.find((e) => e.name === selected) ?? null
+  return (
+    <section className="overview-section">
+      <h3>
+        Data model <span className="sources-count">{entities.length}</span>
+      </h3>
+      <ErDiagram entities={entities} theme={theme} selected={selected} onSelect={setSelected} />
+      <div className="entity-grid">
+        {(detail ? [detail] : entities).map((e) => (
+          <article key={`${e.kind}-${e.name}`} className={`entity-card${e.name === selected ? ' selected' : ''}`}>
+            <header>
+              <strong>{e.name}</strong>
+              {e.table && <span className="muted-note">table {e.table}</span>}
+              <span className="match-badge">{e.kind}</span>
+            </header>
+            {e.fields.length > 0 && (
+              <ul className="fields">
+                {e.fields.slice(0, 12).map((f) => (
+                  <li key={f.name}>
+                    <span>{f.name}</span> <span className="muted-note mono">{f.type}</span>
+                  </li>
+                ))}
+                {e.fields.length > 12 && <li className="muted-note">+{e.fields.length - 12} more</li>}
+              </ul>
+            )}
+            {e.relations.length > 0 && (
+              <ul className="fields relations">
+                {e.relations.map((r, i) => (
+                  <li key={i}>
+                    <span className="mono">{r.kind}</span> → <strong>{r.target}</strong>
+                    {r.field && <span className="muted-note"> ({r.field})</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <footer>
+              <FileRef source={source} path={e.path} line={e.line} />
+              <button
+                className="icon-button"
+                title={`Ask about ${e.name}`}
+                onClick={() => onAsk(`What is ${e.name} in the data model, and where is it created, read and changed?`)}
+              >
+                <ChatIcon />
+              </button>
+            </footer>
+          </article>
+        ))}
+      </div>
+      {detail && (
+        <button className="ghost-button" onClick={() => setSelected(null)}>
+          Show all entities
+        </button>
+      )}
+    </section>
+  )
+}
+
+/** The entities and their relations as a small layered diagram; a click picks an entity. */
+function ErDiagram({
+  entities,
+  theme,
+  selected,
+  onSelect,
+}: {
+  entities: Entity[]
+  theme: 'light' | 'dark'
+  selected: string | null
+  onSelect: (name: string | null) => void
+}) {
+  const container = useRef<HTMLDivElement>(null)
+  const cy = useRef<Core | null>(null)
+  const elements = useMemo(() => {
+    const names = new Set(entities.map((e) => e.name))
+    const nodes = entities.map((e) => ({ data: { id: e.name, label: e.name } }))
+    const edges = entities.flatMap((e) =>
+      e.relations
+        .filter((r) => names.has(r.target) && r.target !== e.name)
+        .map((r, i) => ({
+          data: { id: `${e.name}-${r.target}-${i}`, source: e.name, target: r.target, kind: r.kind, label: r.field ?? '' },
+        })),
+    )
+    return [...nodes, ...edges]
+  }, [entities])
+
+  useEffect(() => {
+    if (!container.current) return
+    const style = getComputedStyle(document.documentElement)
+    const color = (name: string) => style.getPropertyValue(name).trim()
+    const instance = cytoscape({
+      container: container.current,
+      elements,
+      userZoomingEnabled: true,
+      boxSelectionEnabled: false,
+      autoungrabify: true,
+      style: [
+        {
+          selector: 'node',
+          style: {
+            shape: 'round-rectangle',
+            label: 'data(label)',
+            'text-valign': 'center',
+            'font-family': 'Archivo, system-ui, sans-serif',
+            'font-weight': 700,
+            'font-size': 12,
+            color: color('--on-ink'),
+            'background-color': color('--ink'),
+            width: 'label',
+            height: 26,
+            padding: '8px',
+          },
+        },
+        { selector: 'node:selected', style: { 'background-color': color('--highlight'), color: '#111111' } },
+        {
+          selector: 'edge',
+          style: {
+            width: 1.5,
+            'curve-style': 'bezier',
+            'line-color': color('--rule-strong'),
+            'target-arrow-color': color('--rule-strong'),
+            'target-arrow-shape': 'triangle',
+            label: 'data(label)',
+            'font-size': 9,
+            color: color('--muted'),
+            'text-background-color': color('--ground'),
+            'text-background-opacity': 1,
+          },
+        },
+        { selector: 'edge[kind = "extends"]', style: { 'line-style': 'dashed', 'target-arrow-shape': 'triangle-backcurve' } },
+      ],
+      layout: { name: 'elk', elk: { algorithm: 'layered', 'elk.direction': 'DOWN', 'elk.spacing.nodeNode': 24 } } as never,
+    })
+    instance.on('tap', 'node', (event) => onSelect(event.target.id()))
+    instance.on('tap', (event) => {
+      if (event.target === instance) onSelect(null)
+    })
+    cy.current = instance
+    return () => {
+      instance.destroy()
+      cy.current = null
+    }
+    // The theme changes the colours, so the diagram is drawn again
+  }, [elements, theme, onSelect])
+
+  useEffect(() => {
+    const instance = cy.current
+    if (!instance) return
+    instance.nodes().unselect()
+    if (selected) instance.getElementById(selected).select()
+  }, [selected])
+
+  return <div className="er-diagram" ref={container} aria-label="Data model diagram" role="img" />
+}
+
+function Structure({ view, source, onAsk }: { view: OverviewView; source: RepoSource; onAsk: (q: string) => void }) {
+  const { metrics } = view
+  if (metrics.types === 0) return null
+  const packages = [...metrics.packages].sort((a, b) => b.distance - a.distance || b.types - a.types)
+  return (
+    <section className="overview-section">
+      <h3>Structure</h3>
+      <p className="muted-note">
+        {metrics.types} types and {metrics.references} references in the code graph, tests left out.
+      </p>
+      {metrics.packageCycles.length > 0 && (
+        <div className="cycle-note" role="note">
+          <span className="stamp">Cycles</span> {metrics.packageCycles.length} group
+          {metrics.packageCycles.length > 1 ? 's' : ''} of packages depend on each other:{' '}
+          {metrics.packageCycles.slice(0, 3).map((c, i) => (
+            <span key={i} className="mono">
+              {i > 0 && '; '}
+              {c.join(' ⇄ ')}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="metric-grid">
+        <TypeList title="Most used" hint="Types the most other types depend on" types={metrics.mostUsed} value={(t) => `${t.fanIn} in`} source={source} onAsk={onAsk} />
+        <TypeList title="Most dependent" hint="Types that depend on the most other types" types={metrics.mostDependent} value={(t) => `${t.fanOut} out`} source={source} onAsk={onAsk} />
+        <TypeList title="Largest" hint="Types with many methods or lines" types={metrics.largest} value={(t) => `${t.lines} lines`} source={source} onAsk={onAsk} />
+      </div>
+      <details className="package-metrics">
+        <summary>
+          Package metrics <span className="sources-count">{packages.length}</span>
+        </summary>
+        <p className="muted-note">
+          Ca: packages that depend on it. Ce: packages it depends on. I = Ce / (Ca + Ce): 0 is stable, 1 is free to
+          change. A: share of interfaces. D = |A + I − 1|: far from 0 means concrete and depended on, or abstract and
+          unused.
+        </p>
+        <div className="table-scroll">
+          <table className="ov-table">
+            <thead>
+              <tr>
+                <th>Package</th>
+                <th>Types</th>
+                <th>Ca</th>
+                <th>Ce</th>
+                <th>I</th>
+                <th>A</th>
+                <th>D</th>
+              </tr>
+            </thead>
+            <tbody>
+              {packages.map((p) => (
+                <tr key={p.name}>
+                  <td className="mono">{p.name || '(default)'}</td>
+                  <td>{p.types}</td>
+                  <td>{p.ca}</td>
+                  <td>{p.ce}</td>
+                  <td>{p.instability.toFixed(2)}</td>
+                  <td>{p.abstractness.toFixed(2)}</td>
+                  <td className={p.distance >= 0.7 ? 'warn' : ''}>{p.distance.toFixed(2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  )
+}
+
+function TypeList({
+  title,
+  hint,
+  types,
+  value,
+  source,
+  onAsk,
+}: {
+  title: string
+  hint: string
+  types: TypeMetrics[]
+  value: (t: TypeMetrics) => string
+  source: RepoSource
+  onAsk: (q: string) => void
+}) {
+  return (
+    <div className="type-list">
+      <span className="section-label" title={hint}>
+        {title}
+      </span>
+      {types.length === 0 ? (
+        <p className="muted-note">None</p>
+      ) : (
+        <ol>
+          {types.map((t) => (
+            <li key={t.fqn}>
+              <button className="link-button" title={`Ask about ${t.name}`} onClick={() => onAsk(`What does ${t.name} do and who uses it?`)}>
+                {t.name}
+              </button>
+              <span className="muted-note">{value(t)}</span>
+              <FileRef source={source} path={t.path} line={t.line} />
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  )
+}

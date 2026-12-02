@@ -31,7 +31,7 @@ public class RepoLoader {
 	private static final Set<String> EXTENSIONS = Set.of("java", "kt", "kts", "groovy", "gradle", "scala", "xml",
 			"properties", "yaml", "yml", "json", "toml", "sql", "md", "markdown", "txt", "ts", "tsx", "mts", "cts", "js",
 			"jsx", "mjs", "cjs", "vue", "svelte", "py", "go", "rs", "php", "rb", "swift", "cs", "c", "h", "cpp", "cc",
-			"hpp", "html", "css", "scss", "sh");
+			"hpp", "html", "css", "scss", "sh", "prisma");
 
 	/** Build and container files that have no extension. */
 	private static final Set<String> KNOWN_NAMES = Set.of("dockerfile", "makefile", "gemfile", "rakefile", "procfile");

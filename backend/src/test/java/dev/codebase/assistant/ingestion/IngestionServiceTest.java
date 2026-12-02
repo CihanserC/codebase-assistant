@@ -8,6 +8,7 @@ import java.util.Optional;
 
 import dev.codebase.assistant.graph.GraphRepository;
 import dev.codebase.assistant.ingestion.chunking.ChunkingService;
+import dev.codebase.assistant.overview.OverviewRepository;
 import dev.codebase.assistant.source.RepoSource;
 import dev.codebase.assistant.source.SourceRepository;
 import dev.codebase.assistant.source.SourceStatus;
@@ -56,7 +57,7 @@ class IngestionServiceTest {
 				null, "old", 0, null, "run-0");
 		when(sources.findById(ID)).thenReturn(Optional.of(previous));
 		ingestion = new IngestionService(sources, new RepoLoader(), new ChunkingService(), vectorStore, chunks,
-				mock(GraphRepository.class), 100, 100_000);
+				mock(GraphRepository.class), mock(OverviewRepository.class), 100, 100_000);
 	}
 
 	@Test

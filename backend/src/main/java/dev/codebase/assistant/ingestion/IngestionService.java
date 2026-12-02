@@ -20,6 +20,9 @@ import dev.codebase.assistant.ingestion.RepoLoader.FileList;
 import dev.codebase.assistant.ingestion.RepoLoader.Workspace;
 import dev.codebase.assistant.ingestion.chunking.ChunkingService;
 import dev.codebase.assistant.ingestion.chunking.CodeChunk;
+import dev.codebase.assistant.overview.Overview;
+import dev.codebase.assistant.overview.OverviewAnalyzer;
+import dev.codebase.assistant.overview.OverviewRepository;
 import dev.codebase.assistant.source.RepoSource;
 import dev.codebase.assistant.source.SourceRepository;
 import org.slf4j.Logger;
@@ -56,6 +59,8 @@ public class IngestionService {
 
 	private final GraphRepository graphs;
 
+	private final OverviewRepository overviews;
+
 	private final GraphExtractors graphExtractors = new GraphExtractors();
 
 	private final int maxFiles;
@@ -63,7 +68,8 @@ public class IngestionService {
 	private final long maxFileBytes;
 
 	public IngestionService(SourceRepository sources, RepoLoader loader, ChunkingService chunking,
-			VectorStore vectorStore, ChunkRepository chunks, GraphRepository graphs, @Value("${assistant.ingestion.max-files}") int maxFiles,
+			VectorStore vectorStore, ChunkRepository chunks, GraphRepository graphs, OverviewRepository overviews,
+			@Value("${assistant.ingestion.max-files}") int maxFiles,
 			@Value("${assistant.ingestion.max-file-bytes}") long maxFileBytes) {
 		this.sources = sources;
 		this.loader = loader;
@@ -71,6 +77,7 @@ public class IngestionService {
 		this.vectorStore = vectorStore;
 		this.chunks = chunks;
 		this.graphs = graphs;
+		this.overviews = overviews;
 		this.maxFiles = maxFiles;
 		this.maxFileBytes = maxFileBytes;
 	}
@@ -111,11 +118,19 @@ public class IngestionService {
 						list.skipped());
 			}
 			log.info("Indexing {} ({} files)", source.name(), files.size());
-			// Parsing is cheap and embedding is slow, so the graph is ready long before the chunks are
+			// Parsing is cheap and embedding is slow, so the graph and the overview are ready long before the chunks
 			buildGraph(sourceId, workspace.root(), files);
+			Overview overview = buildOverview(sourceId, workspace.root(), files);
 
 			List<Document> batch = new ArrayList<>();
 			int chunkCount = 0;
+			if (overview != null) {
+				// One more chunk that answers "what is this project?", "which endpoints?", "what is the data model?"
+				for (CodeChunk chunk : chunking.fit(new CodeChunk(OVERVIEW_PATH, "overview", "Repository overview", null,
+						null, OverviewAnalyzer.describe(source.name(), overview)))) {
+					batch.add(toDocument(source, run, chunk));
+				}
+			}
 			for (Path file : files) {
 				String content = readText(file);
 				if (content == null || content.isBlank()) {
@@ -167,6 +182,7 @@ public class IngestionService {
 		try (Workspace workspace = loader.open(source.location())) {
 			List<Path> files = loader.listFiles(workspace.root(), maxFiles, maxFileBytes).files();
 			Graph graph = buildGraph(sourceId, workspace.root(), files);
+			buildOverview(sourceId, workspace.root(), files);
 			return graph == null ? new GraphSummary(0, 0) : new GraphSummary(graph.nodes().size(), graph.edges().size());
 		}
 	}
@@ -192,6 +208,31 @@ public class IngestionService {
 		}
 		catch (RuntimeException ex) {
 			log.warn("Building the code graph failed", ex);
+			return null;
+		}
+	}
+
+	/** The path of the overview chunk; not a file, so the UI shows no file link for it. */
+	public static final String OVERVIEW_PATH = "(repository overview)";
+
+	/** Like the graph, a broken overview must not fail the indexing. Returns null when it failed. */
+	private Overview buildOverview(long sourceId, Path root, List<Path> files) {
+		try {
+			OverviewAnalyzer analyzer = new OverviewAnalyzer();
+			for (Path file : files) {
+				String content = readText(file);
+				if (content != null) {
+					analyzer.add(relativePath(root, file), content);
+				}
+			}
+			Overview overview = analyzer.build();
+			overviews.save(sourceId, overview);
+			log.info("Overview: {} endpoints, {} entities, frameworks {}", overview.endpoints().size(),
+					overview.entities().size(), overview.frameworks());
+			return overview;
+		}
+		catch (RuntimeException ex) {
+			log.warn("Building the overview failed", ex);
 			return null;
 		}
 	}

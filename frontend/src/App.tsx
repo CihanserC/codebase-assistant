@@ -9,6 +9,7 @@ import { ViewTabs, type View } from './components/ViewTabs'
 
 // Cytoscape is large, so the graph is only downloaded when the tab is opened
 const GraphPanel = lazy(() => import('./components/GraphPanel'))
+const OverviewPanel = lazy(() => import('./components/OverviewPanel'))
 
 type Theme = 'light' | 'dark'
 
@@ -37,7 +38,8 @@ function initialTheme(): Theme {
 
 function initialView(): View {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'graph' ? 'graph' : 'chat'
+    const saved = localStorage.getItem(VIEW_KEY)
+    return saved === 'graph' || saved === 'overview' ? saved : 'chat'
   } catch {
     return 'chat'
   }
@@ -179,6 +181,26 @@ export default function App() {
           onShowInGraph={showInGraph}
           onOpenLine={openLine}
         />
+        {view === 'overview' && (
+          <ErrorBoundary
+            key={`overview-${selectedId ?? 'none'}`}
+            fallback={(error, retry) => (
+              <main className="overview">
+                <div className="graph-empty" role="alert">
+                  <h2>The overview ran into a problem</h2>
+                  <p>{error.message}</p>
+                  <button className="ghost-button" onClick={retry}>
+                    Try again
+                  </button>
+                </div>
+              </main>
+            )}
+          >
+            <Suspense fallback={<main className="overview" aria-busy="true" />}>
+              <OverviewPanel source={selected} theme={theme} onAsk={askFromGraph} onSourcesChanged={refresh} />
+            </Suspense>
+          </ErrorBoundary>
+        )}
         {view === 'graph' && (
           // A new key per repository resets the selection, search and any error
           <ErrorBoundary

@@ -191,3 +191,61 @@ async function askStream(
   }
   if (!finished) throw new Error('The answer was interrupted. Is the backend still running?')
 }
+
+/** What a repository is made of, read from its files (see GET /api/sources/{id}/overview) */
+export interface Overview {
+  languages: { name: string; files: number; lines: number }[]
+  buildFiles: { path: string; ecosystem: string; frameworks: string[]; dependencies: string[] }[]
+  frameworks: string[]
+  infrastructure: string[]
+  entryPoints: { kind: string; name: string; path: string; line: number }[]
+  endpoints: { method: string; path: string; handler: string; framework: string; file: string; line: number }[]
+  entities: {
+    name: string
+    table: string | null
+    kind: string
+    path: string
+    line: number
+    fields: { name: string; type: string }[]
+    relations: { field: string | null; target: string; kind: string }[]
+  }[]
+  readme: string | null
+}
+
+export interface TypeMetrics {
+  fqn: string
+  name: string
+  path: string
+  line: number
+  fanIn: number
+  fanOut: number
+  methods: number
+  lines: number
+}
+
+export interface ArchitectureMetrics {
+  packages: {
+    name: string
+    types: number
+    ca: number
+    ce: number
+    instability: number
+    abstractness: number
+    distance: number
+  }[]
+  mostUsed: TypeMetrics[]
+  mostDependent: TypeMetrics[]
+  largest: TypeMetrics[]
+  packageCycles: string[][]
+  types: number
+  references: number
+}
+
+export interface OverviewView {
+  /** Null for a repository indexed before overviews existed: a graph rebuild creates it */
+  overview: Overview | null
+  builtAt: string | null
+  metrics: ArchitectureMetrics
+}
+
+export const getOverview = (sourceId: number) => request<OverviewView>(`/api/sources/${sourceId}/overview`)

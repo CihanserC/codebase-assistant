@@ -29,6 +29,11 @@ public class ChunkingService {
 		return splitLarge(fallback.chunk(path, content));
 	}
 
+	/** The chunk, or its parts when it is too large for the embedding model. */
+	public List<CodeChunk> fit(CodeChunk chunk) {
+		return splitLarge(List.of(chunk));
+	}
+
 	private static List<CodeChunk> splitLarge(List<CodeChunk> chunks) {
 		List<CodeChunk> result = new ArrayList<>();
 		for (CodeChunk chunk : chunks) {

@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import cytoscape, { type Core, type ElementDefinition, type StylesheetJson } from 'cytoscape'
-import elk from 'cytoscape-elk'
-import fcose from 'cytoscape-fcose'
+import type { Core, ElementDefinition, StylesheetJson } from 'cytoscape'
+import cytoscape from '../cytoscapeSetup'
 import { api, type GraphEdge, type GraphMode, type GraphNode, type GraphView, type RepoSource } from '../api'
 import {
   adjacency,
@@ -25,8 +24,6 @@ import { useLineMap } from '../lines'
 import { InkBullet } from './Bullet'
 import { ChatIcon, CloseIcon, ExternalIcon, FitIcon, LockIcon, ResetIcon, SearchIcon, UnlockIcon } from './icons'
 
-cytoscape.use(fcose)
-cytoscape.use(elk)
 
 /** classes: every type; grouped: every type inside nested folder boxes; packages: one node per package */
 type Mode = 'classes' | 'grouped' | 'packages'

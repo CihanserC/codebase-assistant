@@ -44,3 +44,11 @@ ALTER TABLE repo_source ADD COLUMN IF NOT EXISTS skipped_files INT NOT NULL DEFA
 ALTER TABLE repo_source ADD COLUMN IF NOT EXISTS graph_built_at TIMESTAMPTZ;
 -- The indexing run whose chunks are live; the chunks of other runs (an interrupted or failed re-index) are removed
 ALTER TABLE repo_source ADD COLUMN IF NOT EXISTS index_run TEXT;
+
+-- What a repository is made of (languages, frameworks, entry points, endpoints, data model), as JSON; built from the
+-- files while indexing or rebuilding the graph
+CREATE TABLE IF NOT EXISTS repo_overview (
+    source_id BIGINT      PRIMARY KEY REFERENCES repo_source (id) ON DELETE CASCADE,
+    data      JSONB       NOT NULL,
+    built_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
