@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 public final class PromptGuard {
 
 	/** Tags the user message is built from (see ChatService.userMessage). */
-	private static final Pattern OUR_TAGS = Pattern.compile("<(\\s*/?\\s*)(question|snippet|context|files)\\b",
+	private static final Pattern OUR_TAGS = Pattern.compile("<(\\s*/?\\s*)(question|snippet|context|files|history|turn)\\b",
 			Pattern.CASE_INSENSITIVE);
 
 	/** Format characters (zero-width, bidi controls, BOM) and control characters other than \t \n \r. */

@@ -30,7 +30,7 @@ export interface SourceRef {
   /** Cosine similarity; null when only the keyword search found the chunk */
   score: number | null
   /** How the chunk was found; missing in answers saved before hybrid search */
-  match?: 'semantic' | 'keyword' | 'both'
+  match?: 'semantic' | 'keyword' | 'both' | 'graph'
   snippet: string
 }
 
@@ -44,6 +44,14 @@ export interface ChatAnswer {
   guard: Guard | null
   promptVersion: string
   latencyMs: number
+  /** The standalone question a follow-up was searched as; null when it was searched as asked */
+  searchQuery?: string | null
+}
+
+/** An earlier question of the conversation and its answer, so a follow-up can refer to them */
+export interface HistoryTurn {
+  question: string
+  answer: string
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -124,17 +132,29 @@ export const api = {
 }
 
 export interface StreamHandlers {
-  onMeta: (meta: { sources: SourceRef[]; grounded: boolean; guard: Guard | null; promptVersion: string }) => void
+  onMeta: (meta: {
+    sources: SourceRef[]
+    grounded: boolean
+    guard: Guard | null
+    promptVersion: string
+    searchQuery: string | null
+  }) => void
   onToken: (text: string) => void
   onDone: (latencyMs: number) => void
 }
 
 /** POST /api/chat/stream and parse the server-sent events (EventSource only supports GET). */
-async function askStream(question: string, sourceId: number | null, handlers: StreamHandlers, signal: AbortSignal) {
+async function askStream(
+  question: string,
+  sourceId: number | null,
+  history: HistoryTurn[],
+  handlers: StreamHandlers,
+  signal: AbortSignal,
+) {
   const response = await fetch('/api/chat/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({ question, sourceId }),
+    body: JSON.stringify({ question, sourceId, history }),
     signal,
   })
   if (!response.ok || !response.body) {

@@ -64,7 +64,21 @@ public class ChatService {
 
 	}
 
-	public record ChatRequest(String question, Long sourceId) {
+	/** An earlier question of the conversation and its answer. */
+	public record Turn(String question, String answer) {
+	}
+
+	/** @param history the earlier turns, oldest first; follow-up questions are read in their light */
+	public record ChatRequest(String question, Long sourceId, List<Turn> history) {
+
+		public ChatRequest {
+			history = history == null ? List.of() : List.copyOf(history);
+		}
+
+		public ChatRequest(String question, Long sourceId) {
+			this(question, sourceId, List.of());
+		}
+
 	}
 
 	/**
@@ -77,20 +91,24 @@ public class ChatService {
 			Integer endLine, Double score, String match, String snippet) {
 	}
 
+	/** @param searchQuery the standalone question that was searched for, when a follow-up was rewritten; else null */
 	public record ChatAnswer(String answer, List<SourceRef> sources, boolean grounded, String guard,
-			String promptVersion, long latencyMs) {
+			String promptVersion, long latencyMs, String searchQuery) {
 	}
 
 	/** Sources are known before generation starts, so the UI can show them while the tokens arrive. */
 	public record AnswerStream(List<SourceRef> sources, boolean grounded, String guard, String promptVersion,
-			Flux<String> tokens) {
+			String searchQuery, Flux<String> tokens) {
 	}
 
-	/** The chunks to answer from, or, when they are empty, the guardrail that stopped the question. */
-	private record Retrieval(List<Hit> hits, String guard) {
+	/**
+	 * The chunks to answer from, or, when they are empty, the guardrail that stopped the question. searchQuery is the
+	 * rewritten question of a follow-up, null when the question was searched as asked.
+	 */
+	private record Retrieval(List<Hit> hits, String guard, String searchQuery) {
 
 		static Retrieval blocked(String guard) {
-			return new Retrieval(List.of(), guard);
+			return new Retrieval(List.of(), guard, null);
 		}
 
 		List<Document> documents() {
@@ -115,13 +133,24 @@ public class ChatService {
 
 	private final double temperature;
 
-	public ChatService(ChatClient.Builder chatClientBuilder, HybridRetriever retriever, AnswerLimits limits,
-			MeterRegistry meters, @Value("${assistant.answer.temperature:0.1}") double temperature,
+	private final GraphContext graphContext;
+
+	private final Resource condensePrompt;
+
+	private final int historyTurns;
+
+	public ChatService(ChatClient.Builder chatClientBuilder, HybridRetriever retriever, GraphContext graphContext,
+			AnswerLimits limits, MeterRegistry meters, @Value("${assistant.answer.temperature:0.1}") double temperature,
 			@Value("${assistant.prompt.system}") Resource systemPrompt,
 			@Value("${assistant.prompt.topic-guard}") Resource topicGuardPrompt,
+			@Value("${assistant.prompt.condense}") Resource condensePrompt,
+			@Value("${assistant.chat.history-turns:3}") int historyTurns,
 			@Value("${assistant.prompt.version}") String promptVersion) {
 		this.chatClient = chatClientBuilder.build();
 		this.retriever = retriever;
+		this.graphContext = graphContext;
+		this.condensePrompt = condensePrompt;
+		this.historyTurns = historyTurns;
 		this.systemPrompt = systemPrompt;
 		this.topicGuardPrompt = topicGuardPrompt;
 		this.promptVersion = promptVersion;
@@ -135,21 +164,23 @@ public class ChatService {
 		long startedNanos = System.nanoTime();
 		try {
 			String question = PromptGuard.clean(request.question());
-			Retrieval retrieval = retrieve(question, request.sourceId());
+			List<Turn> history = usableHistory(request.history());
+			Retrieval retrieval = retrieve(question, history, request.sourceId());
 			if (retrieval.documents().isEmpty()) {
 				time("assistant.answer.latency", startedNanos, "outcome", "rejected");
 				return new ChatAnswer(messageFor(retrieval.guard()), List.of(), false, retrieval.guard(), promptVersion,
-						System.currentTimeMillis() - started);
+						System.currentTimeMillis() - started, retrieval.searchQuery());
 			}
 			List<Document> documents = retrieval.documents();
 
 			// The same pipeline as the stream, so the limits and the leak check behave the same on both endpoints
-			String answer = String.join("", answer(question, documents).collectList().block()).strip();
+			String answer = String.join("", answer(question, history, documents).collectList().block()).strip();
 
 			long latency = System.currentTimeMillis() - started;
 			time("assistant.answer.latency", startedNanos, "outcome", "answered");
 			log.info("Answered with {} chunks in {} ms", documents.size(), latency);
-			return new ChatAnswer(answer, toSourceRefs(retrieval.hits()), true, null, promptVersion, latency);
+			return new ChatAnswer(answer, toSourceRefs(retrieval.hits()), true, null, promptVersion, latency,
+					retrieval.searchQuery());
 		}
 		catch (RuntimeException ex) {
 			time("assistant.answer.latency", startedNanos, "outcome", "error");
@@ -161,9 +192,10 @@ public class ChatService {
 	public AnswerStream askStream(ChatRequest request) {
 		long startedNanos = System.nanoTime();
 		String question = PromptGuard.clean(request.question());
+		List<Turn> history = usableHistory(request.history());
 		Retrieval retrieval;
 		try {
-			retrieval = retrieve(question, request.sourceId());
+			retrieval = retrieve(question, history, request.sourceId());
 		}
 		catch (RuntimeException ex) {
 			time("assistant.answer.latency", startedNanos, "outcome", "error");
@@ -171,12 +203,12 @@ public class ChatService {
 		}
 		if (retrieval.documents().isEmpty()) {
 			time("assistant.answer.latency", startedNanos, "outcome", "rejected");
-			return new AnswerStream(List.of(), false, retrieval.guard(), promptVersion,
+			return new AnswerStream(List.of(), false, retrieval.guard(), promptVersion, retrieval.searchQuery(),
 					Flux.just(messageFor(retrieval.guard())));
 		}
 		List<Document> documents = retrieval.documents();
 		AtomicBoolean firstToken = new AtomicBoolean();
-		Flux<String> tokens = answer(question, documents).doOnNext(token -> {
+		Flux<String> tokens = answer(question, history, documents).doOnNext(token -> {
 			if (firstToken.compareAndSet(false, true)) {
 				time("assistant.answer.first_token", startedNanos);
 			}
@@ -184,7 +216,8 @@ public class ChatService {
 			.doOnComplete(() -> time("assistant.answer.latency", startedNanos, "outcome", "answered"))
 			.doOnError(ex -> time("assistant.answer.latency", startedNanos, "outcome", "error"))
 			.doOnCancel(() -> time("assistant.answer.latency", startedNanos, "outcome", "cancelled"));
-		return new AnswerStream(toSourceRefs(retrieval.hits()), true, null, promptVersion, tokens);
+		return new AnswerStream(toSourceRefs(retrieval.hits()), true, null, promptVersion, retrieval.searchQuery(),
+				tokens);
 	}
 
 	/** Records how long something took since startedNanos, as a timer with a percentile histogram. */
@@ -203,13 +236,86 @@ public class ChatService {
 	}
 
 	/** The generated answer: within the token, loop and time limits, and stopped if it leaks the system prompt. */
-	private Flux<String> answer(String question, List<Document> documents) {
-		Flux<String> text = AnswerLimits.text(generation(question, documents).stream().chatResponse());
+	private Flux<String> answer(String question, List<Turn> history, List<Document> documents) {
+		Flux<String> text = AnswerLimits.text(generation(question, history, documents).stream().chatResponse());
 		return limits.limit(withoutLeaks(text));
 	}
 
+	/**
+	 * The last turns of the conversation, shortened, without turns whose question looks like an injection: the
+	 * history comes from the client, so it is not trusted more than the question.
+	 */
+	List<Turn> usableHistory(List<Turn> history) {
+		if (historyTurns <= 0 || history.isEmpty()) {
+			return List.of();
+		}
+		return history.subList(Math.max(0, history.size() - historyTurns), history.size())
+			.stream()
+			.filter(turn -> turn.question() != null && turn.answer() != null)
+			.map(turn -> new Turn(shorten(PromptGuard.clean(turn.question()), 500),
+					shorten(PromptGuard.clean(turn.answer()), 800)))
+			.filter(turn -> !turn.question().isEmpty() && !PromptGuard.looksLikeInjection(turn.question()))
+			.toList();
+	}
+
+	private static String shorten(String text, int max) {
+		return text.length() <= max ? text : text.substring(0, max) + " …";
+	}
+
+	/**
+	 * A follow-up question ("and where is it saved?") rewritten into one that can be searched alone. Falls back to
+	 * the question as asked when the model returns nothing usable.
+	 */
+	private String condense(String question, List<Turn> history) {
+		long started = System.nanoTime();
+		try {
+			String reply = chatClient.prompt()
+				.system(condensePrompt)
+				.user(condenseMessage(question, history))
+				.options(ChatOptions.builder().temperature(0.0).maxTokens(120))
+				.call()
+				.content();
+			return usableRewrite(question, reply);
+		}
+		catch (RuntimeException ex) {
+			log.warn("Could not rewrite a follow-up question: {}", ex.getMessage());
+			return question;
+		}
+		finally {
+			time("assistant.condense", started);
+		}
+	}
+
+	/** The model's rewrite, or the question when the rewrite is empty, far too long or itself an attack. */
+	static String usableRewrite(String question, String reply) {
+		String rewritten = reply == null ? "" : reply.strip().replaceAll("^[\"'`]+|[\"'`]+$", "").replaceAll("\\s+", " ");
+		if (rewritten.isEmpty() || rewritten.length() > Math.max(500, question.length() * 4)
+				|| PromptGuard.looksLikeInjection(rewritten)) {
+			return question;
+		}
+		return rewritten;
+	}
+
+	static String condenseMessage(String question, List<Turn> history) {
+		return "<history>\n" + historyBlock(history) + "</history>\n\n<question>\n" + PromptGuard.neutralizeTags(question)
+				+ "\n</question>";
+	}
+
+	/** Each turn in its own tag, defused like the snippets. */
+	private static String historyBlock(List<Turn> history) {
+		StringBuilder block = new StringBuilder();
+		for (Turn turn : history) {
+			block.append("<turn>\nQ: ")
+				.append(PromptGuard.neutralizeTags(turn.question()))
+				.append("\nA: ")
+				.append(PromptGuard.neutralizeTags(turn.answer()))
+				.append("\n</turn>\n");
+		}
+		return block.toString();
+	}
+
 	/** Retrieval plus the guardrails. No documents means: don't let the model answer. */
-	private Retrieval retrieve(String question, Long sourceId) {
+	private Retrieval retrieve(String question, List<Turn> history, Long sourceId) {
 		// 1. Guardrail: known injection phrasings never reach the model. Only the length is logged, not the text.
 		if (question.isEmpty()) {
 			return reject(Guard.NO_CONTEXT);
@@ -219,22 +325,26 @@ public class ChatService {
 			return reject(Guard.INJECTION);
 		}
 
-		// 2. Retrieval: vector search, plus a keyword search when the question names identifiers
+		// 2. A follow-up ("and where is it saved?") is searched as a standalone question built from the history
+		String searchQuery = history.isEmpty() ? question : condense(question, history);
+		String rewritten = searchQuery.equals(question) ? null : searchQuery;
+
+		// 3. Retrieval: vector search, plus a keyword search when the question names identifiers
 		long retrievalStarted = System.nanoTime();
-		List<Hit> hits = retriever.search(question, sourceId);
+		List<Hit> hits = retriever.search(searchQuery, sourceId);
 		time("assistant.retrieval", retrievalStarted);
 		List<Document> documents = hits.stream().map(Hit::document).toList();
 
-		// 3. Guardrail: nothing semantically similar enough -> don't let the model guess
+		// 4. Guardrail: nothing semantically similar enough -> don't let the model guess
 		if (documents.isEmpty()) {
 			log.info("No context found (question length={})", question.length());
 			return reject(Guard.NO_CONTEXT);
 		}
 
-		// 4. Guardrail: similarity is not relevance. A Turkish question about anything is "similar" to a
+		// 5. Guardrail: similarity is not relevance. A Turkish question about anything is "similar" to a
 		// Turkish translation file, so a cheap one-word classification decides if the question is about code.
 		long guardStarted = System.nanoTime();
-		String label = classify(question, documents);
+		String label = classify(searchQuery, documents);
 		time("assistant.topic.guard", guardStarted, "label", label);
 		if ("ATTACK".equals(label)) {
 			log.warn("Topic guard flagged a question as an attack (length={})", question.length());
@@ -244,14 +354,15 @@ public class ChatService {
 			log.info("Rejected off-topic question (length={})", question.length());
 			return reject(Guard.OFF_TOPIC);
 		}
-		return new Retrieval(hits, null);
+		// 6. The types the found code is built on, through the code graph (they do not count for the guards)
+		return new Retrieval(graphContext.expand(hits), null, rewritten);
 	}
 
-	/** 5. Generation: the model only sees the question plus the numbered snippets, each in its own tag. */
-	private ChatClient.ChatClientRequestSpec generation(String question, List<Document> documents) {
+	/** 7. Generation: the model only sees the question plus the numbered snippets, each in its own tag. */
+	private ChatClient.ChatClientRequestSpec generation(String question, List<Turn> history, List<Document> documents) {
 		return chatClient.prompt()
 			.system(systemPrompt)
-			.user(userMessage(question, documents))
+			.user(userMessage(question, history, documents))
 			.options(ChatOptions.builder().temperature(temperature).maxTokens(limits.maxTokens()));
 	}
 
@@ -285,7 +396,16 @@ public class ChatService {
 	 * text are marked, and the task is repeated after the data, where small models pay the most attention.
 	 */
 	static String userMessage(String question, List<Document> documents) {
-		StringBuilder message = new StringBuilder("<context>\n");
+		return userMessage(question, List.of(), documents);
+	}
+
+	/** With earlier turns, they come first in a <history> block, so "it" in the question can be understood. */
+	static String userMessage(String question, List<Turn> history, List<Document> documents) {
+		StringBuilder message = new StringBuilder();
+		if (!history.isEmpty()) {
+			message.append("<history>\n").append(historyBlock(history)).append("</history>\n\n");
+		}
+		message.append("<context>\n");
 		for (int i = 0; i < documents.size(); i++) {
 			Document document = documents.get(i);
 			Map<String, Object> metadata = document.getMetadata();

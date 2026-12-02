@@ -14,6 +14,8 @@ export interface AnswerData {
   guard?: Guard | null
   promptVersion?: string
   latencyMs?: number
+  /** The standalone question a follow-up was searched as */
+  searchQuery?: string | null
 }
 
 interface Props {
@@ -73,6 +75,11 @@ export function Answer({ answer, streaming, repos, onRetry, onShowInGraph }: Pro
           <span className="stamp">{GUARD_STAMPS[answer.guard ?? 'no_context']}</span>
           <ShieldIcon /> Guardrail: {GUARD_NOTES[answer.guard ?? 'no_context']}
         </div>
+      )}
+      {answer.searchQuery && (
+        <p className="search-query" title="A follow-up question is searched together with the earlier ones">
+          Searched for: <q>{answer.searchQuery}</q>
+        </p>
       )}
       <div className={`markdown ${streaming ? 'streaming' : ''}`}>
         <Markdown components={components}>{linkCitations(answer.text, answer.sources.length)}</Markdown>
@@ -165,7 +172,13 @@ function SourceItem({
           <span className="source-lines">{lines}</span>
         </span>
         {source.symbol && <span className="symbol">{source.symbol}</span>}
-        {source.score === null ? (
+        {source.match === 'graph' ? (
+          <span className="score">
+            <span className="match-badge" title="Added through the code graph: a type the found code uses or extends">
+              related
+            </span>
+          </span>
+        ) : source.score === null ? (
           <span className="score">
             <span className="match-badge" title="Found by the name it contains, not by similarity">
               keyword
