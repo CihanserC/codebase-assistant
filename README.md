@@ -95,7 +95,7 @@ Java is read with JavaParser (a full AST). For the other languages there is no p
 | TypeScript, JavaScript | classes, interfaces, enums, and a **module** node for each file without them (React components, function libraries) | relative imports, `@/` alias, `require`, barrel files (`export { A } from './a'`) |
 | Python | classes (nested ones too), enums, protocols, and a **module** node for each file without classes | relative and absolute `from … import`, `import … as` |
 
-![The code graph of a TypeScript project: module nodes, with the dependencies of one module highlighted](docs/graph-typescript.jpg)
+![The code graph of a TypeScript project in the folder view: one coloured box per folder category, with the categories listed in the legend](docs/graph-typescript.jpg)
 
 An import can point to a type of a file, or to the file itself (a module of functions), and a reader cannot always tell which, so an import resolves to several candidate names and the repository decides. Imports that match nothing in the repository (libraries) are dropped; an import through a base folder (`components/Button`) is accepted when exactly one type ends with that name. Test files are recognized by folder and file name in every language and hidden by default; minified code and vendored or served files (`vendor/`, `public/`, `static/`, `assets/`) are skipped.
 

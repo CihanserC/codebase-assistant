@@ -99,14 +99,25 @@ export function typeLabel(node: GraphNode): string {
   return node.packageName && node.id.startsWith(node.packageName + '.') ? node.id.slice(node.packageName.length + 1) : node.id
 }
 
-/** Distinct hues that stay readable on both the light and the dark background. */
-// No yellow or orange: amber is reserved for the selection and search highlight
-const PALETTE = ['#0d9488', '#6366f1', '#ec4899', '#0ea5e9', '#84cc16', '#a855f7', '#ef4444', '#06b6d4', '#64748b', '#d946ef', '#10b981', '#3b82f6']
+/**
+ * The line colours: flat enamel hues in the manner of transit route bullets, one per folder category. The same
+ * category gets the same colour in the graph, in its legend and next to the sources of an answer.
+ */
+const PALETTE = ['#00933c', '#0039a6', '#ff6319', '#b933ad', '#ee352e', '#808183', '#00add0', '#996633', '#6cbe45', '#e5007e', '#4d5357']
 
 /** Categories beyond the palette share this neutral color and the name below. */
-const OTHER_COLOR = '#94a3b8'
+const OTHER_COLOR = '#a7a9ac'
 export const OTHER_CATEGORY = 'other'
 const MAX_CATEGORIES = PALETTE.length - 1
+
+/** Light line colours carry black lettering, the others white. */
+const LIGHT_LINES = new Set(['#808183', '#6cbe45', '#00add0', '#a7a9ac', '#ff6319'])
+export const inkOn = (color: string) => (LIGHT_LINES.has(color.toLowerCase()) ? '#111111' : '#ffffff')
+
+/** The letter on a category's bullet: "O" for owner, "#" when the name has no letter. */
+export function bulletLetter(name: string): string {
+  return name.match(/[a-z0-9]/i)?.[0].toUpperCase() ?? '#'
+}
 
 /** The part of a package below the common prefix: "core.store" for "src.core.store" with the prefix "src". */
 function relativePackage(pkg: string, prefix: string): string {
@@ -143,13 +154,18 @@ export interface Categories {
  * Groups the nodes by category and gives each of the largest categories its own color. With 60 folders a color per
  * folder repeats and tells nothing; a handful of top-level categories can be told apart.
  * @param packages the package of every node (one entry per node)
+ * @param fixed colours already given to categories elsewhere (the repository's line map); they are kept, so a
+ *   category does not change colour when the view shows tests or packages instead of types
  */
-export function categorize(packages: string[], prefix: string): Categories {
+export function categorize(packages: string[], prefix: string, fixed?: ReadonlyMap<string, string>): Categories {
   const counts = new Map<string, number>()
   for (const pkg of packages) counts.set(categoryOf(pkg, prefix), (counts.get(categoryOf(pkg, prefix)) ?? 0) + 1)
   const ranked = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   const top = ranked.slice(0, ranked.length > PALETTE.length ? MAX_CATEGORIES : PALETTE.length)
-  const colors = new Map(top.map(([name], i) => [name, PALETTE[i]]))
+  const free = PALETTE.filter((color) => ![...(fixed?.values() ?? [])].includes(color))
+  const colors = new Map(
+    top.map(([name]) => [name, fixed?.get(name) ?? free.shift() ?? OTHER_COLOR] as [string, string]),
+  )
   const groups: CategoryGroup[] = top.map(([name, count]) => ({ name, color: colors.get(name) ?? OTHER_COLOR, count }))
   const rest = ranked.slice(top.length).reduce((sum, [, count]) => sum + count, 0)
   if (rest > 0) groups.push({ name: OTHER_CATEGORY, color: OTHER_COLOR, count: rest })

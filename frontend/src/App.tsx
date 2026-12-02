@@ -3,6 +3,7 @@ import { api, type ModelInfo, type RepoSource, type SourceRef } from './api'
 import { ChatPanel, type ChatHandle } from './components/ChatPanel'
 import type { GraphFocus } from './components/GraphPanel'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { CloseIcon, LayersIcon, LogoMark } from './components/icons'
 import { SourcesPanel } from './components/SourcesPanel'
 import { ViewTabs, type View } from './components/ViewTabs'
 
@@ -13,6 +14,16 @@ type Theme = 'light' | 'dark'
 
 const THEME_KEY = 'codebase-assistant.theme'
 const VIEW_KEY = 'codebase-assistant.view'
+const SELECTED_KEY = 'codebase-assistant.repository'
+
+function initialSelected(): number | null {
+  try {
+    const saved = Number(localStorage.getItem(SELECTED_KEY))
+    return Number.isInteger(saved) && saved > 0 ? saved : null
+  } catch {
+    return null
+  }
+}
 
 function initialTheme(): Theme {
   try {
@@ -43,15 +54,30 @@ function save(key: string, value: string) {
 export default function App() {
   const [sources, setSources] = useState<RepoSource[]>([])
   const [model, setModel] = useState<ModelInfo | null>(null)
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [pickedId, setSelectedId] = useState<number | null>(initialSelected)
+  const [loaded, setLoaded] = useState(false)
+  // The repository picked last time counts only while it still exists
+  const selectedId = loaded && pickedId !== null && !sources.some((s) => s.id === pickedId) ? null : pickedId
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [view, setView] = useState<View>(initialView)
   const [graphFocus, setGraphFocus] = useState<GraphFocus | null>(null)
+  /** A folder category to highlight in the graph, asked for from the chat */
+  const [lineRequest, setLineRequest] = useState<{ name: string; key: number } | null>(null)
+  /** The repositories drawer on small screens */
+  const [railOpen, setRailOpen] = useState(false)
   const chat = useRef<ChatHandle>(null)
 
   const refresh = useCallback(() => {
-    api.listSources().then(setSources).catch(() => setSources([]))
+    api
+      .listSources()
+      .then((list) => {
+        setSources(list)
+        setLoaded(true)
+      })
+      .catch(() => setSources([]))
   }, [])
+
+  useEffect(() => save(SELECTED_KEY, selectedId === null ? '' : String(selectedId)), [selectedId])
 
   useEffect(() => {
     refresh()
@@ -67,6 +93,14 @@ export default function App() {
   }, [theme])
 
   useEffect(() => save(VIEW_KEY, view), [view])
+
+  // Escape closes the repositories drawer
+  useEffect(() => {
+    if (!railOpen) return
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setRailOpen(false)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [railOpen])
 
   // While something is being indexed, poll for progress every 2 seconds
   const indexing = sources.some((s) => s.status === 'INDEXING' || s.status === 'PENDING')
@@ -93,68 +127,88 @@ export default function App() {
   }
 
   const clearGraphFocus = useCallback(() => setGraphFocus(null), [])
-  const tabs = <ViewTabs view={view} onChange={setView} />
+
+  function openLine(name: string) {
+    setView('graph')
+    setLineRequest({ name, key: Date.now() })
+  }
+  // The chat and the graph put their own scope and actions into the band, next to the tabs
+  const [bandSlot, setBandSlot] = useState<HTMLDivElement | null>(null)
 
   return (
-    <div className="layout">
-      <SourcesPanel
-        sources={sources}
-        selectedId={selectedId}
-        onSelect={setSelectedId}
-        onChanged={refresh}
-        model={model}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-      />
-      <ChatPanel
-        sourceId={selectedId}
-        scopeName={selected?.name ?? 'all repositories'}
-        repos={sources}
-        model={model}
-        tabs={tabs}
-        hidden={view !== 'chat'}
-        ref={chat}
-        onShowInGraph={showInGraph}
-      />
-      {view === 'graph' && (
-        // A new key per repository resets the selection, search and any error
-        <ErrorBoundary
-          key={selectedId ?? 'none'}
-          fallback={(error, retry) => (
-            <main className="graph">
-              <header className="chat-header">
-                <div className="header-left">{tabs}</div>
-              </header>
-              <div className="graph-empty" role="alert">
-                <h2>The graph ran into a problem</h2>
-                <p>{error.message}</p>
-                <button className="ghost-button" onClick={retry}>
-                  Try again
-                </button>
-              </div>
-            </main>
-          )}
+    <div className="app">
+      <header className="band">
+        <div className="band-brand" title="Ask questions about your code">
+          <LogoMark className="band-logo" />
+          <span>Codebase Assistant</span>
+        </div>
+        <ViewTabs view={view} onChange={setView} />
+        <button
+          className="rail-toggle"
+          aria-expanded={railOpen}
+          aria-controls="repositories"
+          aria-label="Repositories"
+          onClick={() => setRailOpen((open) => !open)}
         >
-          <Suspense
-            fallback={
+          {railOpen ? <CloseIcon /> : <LayersIcon />}
+          <span className="rail-toggle-label">Repositories</span>
+        </button>
+        <div className="band-slot" ref={setBandSlot} />
+      </header>
+      <div className={`layout${railOpen ? ' rail-open' : ''}`}>
+        <SourcesPanel
+          sources={sources}
+          selectedId={selectedId}
+          onSelect={(id) => {
+            setSelectedId(id)
+            setRailOpen(false) // on a phone the drawer closes on a choice
+          }}
+          onChanged={refresh}
+          model={model}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        />
+        <ChatPanel
+          sourceId={selectedId}
+          scopeName={selected?.name ?? 'all repositories'}
+          repos={sources}
+          model={model}
+          bandSlot={bandSlot}
+          hidden={view !== 'chat'}
+          ref={chat}
+          onShowInGraph={showInGraph}
+          onOpenLine={openLine}
+        />
+        {view === 'graph' && (
+          // A new key per repository resets the selection, search and any error
+          <ErrorBoundary
+            key={selectedId ?? 'none'}
+            fallback={(error, retry) => (
               <main className="graph">
-                <header className="chat-header">
-                  <div className="header-left">{tabs}</div>
-                </header>
+                <div className="graph-empty" role="alert">
+                  <h2>The graph ran into a problem</h2>
+                  <p>{error.message}</p>
+                  <button className="ghost-button" onClick={retry}>
+                    Try again
+                  </button>
+                </div>
               </main>
-            }
+            )}
           >
-            <GraphPanel
-              source={selected}
-              theme={theme}
-              tabs={tabs}
-              focusRequest={graphFocus}
-              onFocusHandled={clearGraphFocus}
-              onAsk={askFromGraph}
-            />
-          </Suspense>
-        </ErrorBoundary>
-      )}
+            <Suspense fallback={<main className="graph" aria-busy="true" />}>
+              <GraphPanel
+                source={selected}
+                theme={theme}
+                bandSlot={bandSlot}
+                focusRequest={graphFocus}
+                onFocusHandled={clearGraphFocus}
+                lineRequest={lineRequest}
+                onAsk={askFromGraph}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+      </div>
     </div>
   )
 }

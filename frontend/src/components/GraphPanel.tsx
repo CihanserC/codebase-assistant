@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import cytoscape, { type Core, type ElementDefinition, type StylesheetJson } from 'cytoscape'
 import elk from 'cytoscape-elk'
 import fcose from 'cytoscape-fcose'
 import { api, type GraphEdge, type GraphMode, type GraphNode, type GraphView, type RepoSource } from '../api'
 import {
   adjacency,
+  bulletLetter,
   categorize,
   categoryOf,
   commonPrefix,
   folderBoxes,
+  inkOn,
   inspect,
   shortPackage,
   typeLabel,
@@ -18,6 +21,8 @@ import {
   type Inspection,
 } from '../graphModel'
 import { fileUrl } from '../format'
+import { useLineMap } from '../lines'
+import { InkBullet } from './Bullet'
 import { ChatIcon, CloseIcon, ExternalIcon, FitIcon, LockIcon, ResetIcon, SearchIcon, UnlockIcon } from './icons'
 
 cytoscape.use(fcose)
@@ -124,9 +129,12 @@ interface Props {
   /** The selected repository; the graph is per repository */
   source: RepoSource | undefined
   theme: 'light' | 'dark'
-  tabs: ReactNode
+  /** The place in the top band for the repository name */
+  bandSlot: HTMLElement | null
   focusRequest: GraphFocus | null
   onFocusHandled: () => void
+  /** A folder category to highlight, e.g. picked from the chat's list of lines */
+  lineRequest: { name: string; key: number } | null
   /** Asks a question about the selected class or package in the chat */
   onAsk: (question: string) => void
 }
@@ -135,7 +143,7 @@ interface Props {
  * The code graph of one repository. A selected class (or package) can be inspected: what it uses and what uses it,
  * one or two steps away or transitively, optionally with everything else hidden, and any cycle it is part of.
  */
-export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusHandled, onAsk }: Props) {
+export default function GraphPanel({ source, theme, bandSlot, focusRequest, onFocusHandled, lineRequest, onAsk }: Props) {
   const [mode, setMode] = useState<Mode>(initialMode)
   const [showTests, setShowTests] = useState(false)
   const [hiddenKinds, setHiddenKinds] = useState<ReadonlySet<EdgeKind>>(new Set())
@@ -204,7 +212,11 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
 
   const packages = useMemo(() => (view?.nodes ?? []).map((n) => n.packageName), [view])
   const prefix = useMemo(() => commonPrefix([...new Set(packages)]), [packages])
-  const categories = useMemo(() => categorize(packages, prefix), [packages, prefix])
+  // The colours the categories have next to an answer's sources, so a folder keeps its colour everywhere
+  const lineColors = useLineMap(source)?.colors
+  const categories = useMemo(() => categorize(packages, prefix, lineColors), [packages, prefix, lineColors])
+  /** The zoom level, for the readout */
+  const [zoom, setZoom] = useState(1)
   const model = useMemo(() => (view ? buildModel(view, mode, prefix, categories) : null), [view, mode, prefix, categories])
   const adj = useMemo(() => adjacency(view?.edges ?? [], hiddenKinds), [view, hiddenKinds])
 
@@ -273,6 +285,11 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
     })
 
     cy.current = instance
+    let zoomFrame = 0
+    instance.on('zoom', () => {
+      cancelAnimationFrame(zoomFrame)
+      zoomFrame = requestAnimationFrame(() => setZoom(instance.zoom()))
+    })
     if (import.meta.env.DEV) (window as unknown as { __graph?: Core }).__graph = instance // for UI tests
     // Registered on the parent in the capture phase, so it runs before (and instead of) Cytoscape's wheel handler
     const canvas = container.current
@@ -315,6 +332,7 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
     canvas.addEventListener('contextmenu', onContextMenu)
     return () => {
       window.clearTimeout(persistTimer)
+      cancelAnimationFrame(zoomFrame)
       parent?.removeEventListener('wheel', onWheel, { capture: true })
       canvas.removeEventListener('pointerdown', onPointerDown)
       canvas.removeEventListener('pointermove', onPointerMove)
@@ -498,6 +516,17 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
     }
   }, [focusRequest, sourceId, mode, showTests, onFocusHandled])
 
+  // A line picked in the chat: highlight its folder category, as a click on its legend entry does. Applied while
+  // rendering, once per request
+  const [handledLine, setHandledLine] = useState<number | null>(null)
+  if (lineRequest && lineRequest.key !== handledLine) {
+    setHandledLine(lineRequest.key)
+    if (mode === 'packages') setMode('grouped')
+    setSelectedId(null)
+    setIsolate(false)
+    setLegendPackage(lineRequest.name)
+  }
+
   function changeMode(next: Mode) {
     setMode(next)
     setQuery('')
@@ -547,19 +576,21 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
 
   return (
     <main className="graph">
-      <header className="chat-header">
-        <div className="header-left">
-          {tabs}
-          {source && <span className="crumb-current">{source.name}</span>}
-        </div>
-        {view && hasGraph && (
-          <span className="graph-stats">
-            {typeMode
-              ? `${view.nodes.length} types · ${view.edges.length} references`
-              : `${view.nodes.length} packages · ${view.edges.length} dependencies`}
-          </span>
+      {bandSlot &&
+        createPortal(
+          <div className="scope">
+            <span className="scope-label">Map of</span>
+            {source ? (
+              <>
+                <InkBullet>{bulletLetter(source.name)}</InkBullet>
+                <span className="scope-name">{source.name}</span>
+              </>
+            ) : (
+              <span className="scope-name">no repository</span>
+            )}
+          </div>,
+          bandSlot,
         )}
-      </header>
 
       <div className="graph-body">
         <div className={`graph-canvas${editMode ? ' editable' : ''}`} ref={container} />
@@ -657,12 +688,38 @@ export default function GraphPanel({ source, theme, tabs, focusRequest, onFocusH
                 onClick={() => setLegendPackage((current) => (current === group.name ? null : group.name))}
                 title={`${group.name}: ${group.count} ${group.count === 1 ? 'type' : 'types'}`}
               >
-                <span className="legend-dot" style={{ background: group.color }} />
+                <span className="bullet small" style={{ background: group.color, color: inkOn(group.color) }}>
+                  {bulletLetter(group.name)}
+                </span>
                 <span className="legend-name">{group.name}</span>
                 <span className="legend-count">{group.count}</span>
               </button>
             ))}
           </div>
+        )}
+
+        {view && hasGraph && (
+          <p className="graph-readout" aria-live="off">
+            <span>
+              <strong>{view.nodes.length}</strong> {typeMode ? 'types' : 'packages'}
+            </span>
+            <span>
+              <strong>{view.edges.length}</strong> {typeMode ? 'references' : 'dependencies'}
+            </span>
+            {typeMode && categories.groups.length > 0 && (
+              <span>
+                <strong>{categories.groups.length}</strong> {categories.groups.length === 1 ? 'line' : 'lines'}
+              </span>
+            )}
+            {selected && inspection && (
+              <span>
+                depth <strong>{depth}</strong>
+              </span>
+            )}
+            <span>
+              zoom <strong>{Math.round(zoom * 100)}%</strong>
+            </span>
+          </p>
         )}
 
         {hasGraph && !selected && (
@@ -848,7 +905,7 @@ function addBundles(c: Core) {
     [...bundles].map(([key, { source, target, count }]) => ({
       group: 'edges' as const,
       // The color of the box it leaves, so that the flows can be followed
-      data: { id: `bundle:${key}`, source, target, count, w: Math.min(1.5 + Math.log2(count), 6), color: c.getElementById(source).data('color') },
+      data: { id: `bundle:${key}`, source, target, count, w: Math.min(3 + Math.log2(count), 8), color: c.getElementById(source).data('color') },
       classes: 'bundle',
     })),
   )
@@ -1059,7 +1116,6 @@ function DetailCard(props: CardProps) {
     <aside className="graph-card" aria-label="Details">
       <header>
         <div className="graph-card-title">
-          <span className="kind-badge">{node.kind}</span>
           <h3 title={node.id || '(default package)'}>{isPackage ? shortPackage(node.id, prefix) : typeLabel(node)}</h3>
         </div>
         <button className="icon-button" onClick={onClose} title="Close">
@@ -1070,7 +1126,12 @@ function DetailCard(props: CardProps) {
       <p className="graph-card-meta">
         {!isPackage && (
           <>
-            <span className="legend-dot" style={{ background: color }} /> {shortPackage(node.packageName, prefix)}
+            {color && (
+              <span className="bullet small" style={{ background: color, color: inkOn(color) }} aria-hidden="true">
+                {bulletLetter(shortPackage(node.packageName, prefix))}
+              </span>
+            )}{' '}
+            {shortPackage(node.packageName, prefix)}
             <br />
             <code>
               {node.path}:{node.startLine}–{node.endLine}
@@ -1079,8 +1140,8 @@ function DetailCard(props: CardProps) {
           </>
         )}
         {isPackage
-          ? `${node.size} ${node.size === 1 ? 'type' : 'types'}`
-          : `${node.size} ${node.size === 1 ? 'method' : 'methods'}${node.test ? ' · test' : ''}`}
+          ? `package · ${node.size} ${node.size === 1 ? 'type' : 'types'}`
+          : `${node.kind} · ${node.size} ${node.size === 1 ? 'method' : 'methods'}${node.test ? ' · test' : ''}`}
       </p>
 
       {isPackage && !item.group && (
@@ -1328,11 +1389,12 @@ function EdgeList({
 function stylesheet(): StylesheetJson {
   const css = getComputedStyle(document.documentElement)
   const token = (name: string) => css.getPropertyValue(name).trim()
-  const accent = token('--accent')
-  const highlight = token('--accent-2')
+  // Ink draws inheritance and highlighted paths; the signal yellow marks selection and search hits
+  const accent = token('--text')
+  const highlight = token('--highlight')
   const muted = token('--muted')
   const text = token('--text')
-  const bg = token('--bg')
+  const bg = token('--ground')
   const warn = token('--warn')
 
   return [
@@ -1340,14 +1402,17 @@ function stylesheet(): StylesheetJson {
       selector: 'node',
       style: {
         shape: 'round-rectangle',
-        'background-color': 'data(color)',
-        'background-opacity': 0.22,
-        'border-width': 2,
+        // A station: a white stop ringed in its line colour
+        'background-color': bg,
+        'background-opacity': 1,
+        'border-width': 3,
         'border-color': 'data(color)',
         label: 'data(label)',
         color: text,
-        'font-family': 'Inter, system-ui, sans-serif',
-        'font-size': 11,
+        'font-family': 'Archivo, system-ui, sans-serif',
+        'font-weight': 500,
+        // Large enough to stay readable (about 11px on screen) at the zoom a fitted repository usually gets
+        'font-size': 14,
         'min-zoomed-font-size': 7,
         'text-valign': 'bottom',
         'text-margin-y': 4,
@@ -1363,7 +1428,7 @@ function stylesheet(): StylesheetJson {
     },
     // Package boxes in grouped mode take their size from their children
     { selector: 'node[w]', style: { width: 'data(w)', height: 'data(w)' } },
-    { selector: 'node[kind="package"]', style: { 'font-size': 12, 'font-weight': 600 } },
+    { selector: 'node[kind="package"]', style: { 'font-size': 15, 'font-weight': 600 } },
     { selector: 'node[kind="interface"]', style: { shape: 'ellipse' } },
     { selector: 'node[kind="enum"]', style: { shape: 'round-hexagon' } },
     { selector: 'node[kind="record"]', style: { shape: 'round-diamond' } },
@@ -1374,6 +1439,7 @@ function stylesheet(): StylesheetJson {
       selector: 'node[kind="group"]',
       style: {
         shape: 'round-rectangle',
+        'background-color': 'data(color)',
         'background-opacity': 0.06,
         'border-width': 1.5,
         'border-style': 'dashed',
@@ -1383,7 +1449,11 @@ function stylesheet(): StylesheetJson {
         'text-margin-y': -4,
         'font-size': 11,
         'font-weight': 600,
-        'text-background-opacity': 0,
+        // A patch of ground behind the title, so lines between boxes do not cut through it
+        'text-background-color': bg,
+        'text-background-opacity': 1,
+        'text-background-padding': '3px',
+        'text-background-shape': 'rectangle',
         // Cytoscape has one padding for all sides, and it is the same as in the layout (GROUP_PADDING)
         padding: `${GROUP_PADDING}px`,
         // The labels of the children hang inside that padding; counting them again made the boxes larger than the
@@ -1395,12 +1465,12 @@ function stylesheet(): StylesheetJson {
     {
       selector: 'node[kind="group"][depth=0]',
       style: {
-        'background-opacity': 0.1,
-        'border-width': 2.5,
+        'background-opacity': 0.09,
+        'border-width': 4,
         'border-style': 'solid',
         // Large, so the category stays readable when the whole graph is in view
         'font-size': 26,
-        'font-weight': 700,
+        'font-weight': 800,
         'text-transform': 'uppercase',
         'min-zoomed-font-size': 0,
         'text-margin-y': -8,
@@ -1411,15 +1481,15 @@ function stylesheet(): StylesheetJson {
     { selector: 'node.test', style: { 'border-style': 'dotted', 'border-color': warn } },
     {
       selector: 'node.match',
-      style: { 'border-width': 3, 'border-color': highlight, 'underlay-color': highlight, 'underlay-opacity': 0.2, 'underlay-padding': 5 },
+      style: { 'border-width': 3, 'border-color': text, 'underlay-color': highlight, 'underlay-opacity': 0.7, 'underlay-padding': 6 },
     },
     {
       selector: 'node.selected',
       style: {
         'border-width': 4,
-        'border-color': highlight,
+        'border-color': text,
         'underlay-color': highlight,
-        'underlay-opacity': 0.25,
+        'underlay-opacity': 0.85,
         'underlay-padding': 7,
         'font-weight': 700,
       },
@@ -1449,7 +1519,7 @@ function stylesheet(): StylesheetJson {
         'line-color': 'data(color)',
         'target-arrow-color': 'data(color)',
         'arrow-scale': 1.3,
-        opacity: 0.55,
+        opacity: 0.8,
         'z-compound-depth': 'top',
       },
     },
@@ -1472,7 +1542,7 @@ function stylesheet(): StylesheetJson {
     },
     // A selected package box only gets an outline; a filled underlay would cover the whole package
     { selector: 'node[kind="group"].selected', style: { 'underlay-opacity': 0, 'border-width': 3, 'border-style': 'solid' } },
-    { selector: 'edge.highlight', style: { 'line-color': highlight, 'target-arrow-color': highlight, opacity: 1 } },
+    { selector: 'edge.highlight', style: { 'line-color': text, 'target-arrow-color': text, width: 2.5, opacity: 1 } },
     { selector: '.faded', style: { opacity: 0.1 } },
     // Hover: what is not connected to the node recedes, its own lines stand out
     { selector: '.dim', style: { opacity: 0.12 } },

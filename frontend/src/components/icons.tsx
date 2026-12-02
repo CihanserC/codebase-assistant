@@ -50,6 +50,12 @@ export const PlusIcon = () => (
   </Icon>
 )
 
+export const ArrowRightIcon = () => (
+  <Icon>
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </Icon>
+)
+
 export const SendIcon = () => (
   <Icon>
     <path d="M12 19V5M5 12l7-7 7 7" />
@@ -100,17 +106,20 @@ export const ShieldIcon = () => (
   </Icon>
 )
 
-/** The app logo: a speech bubble holding a tiny dependency graph. Colors follow the theme tokens. */
+/** The app logo: a route bullet holding a tiny dependency graph. Colors follow the theme tokens. */
 export const LogoMark = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <circle cx="16" cy="16" r="15" fill="var(--logo-ground)" />
     <path
-      fill="var(--accent)"
-      d="M8 3h16a6 6 0 0 1 6 6v9a6 6 0 0 1-6 6H14l-6 5.5V24a6 6 0 0 1-6-6V9a6 6 0 0 1 6-6z"
+      stroke="var(--logo-ink)"
+      strokeWidth={2.2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      d="M9.5 20 16 10l6.5 10H9.5"
     />
-    <path stroke="var(--logo-ink)" strokeWidth={1.8} strokeLinecap="round" d="M10 17 16 9.5 22 16M10 17h12" />
-    <circle cx="10" cy="17" r="2.7" fill="var(--logo-ink)" />
-    <circle cx="16" cy="9.5" r="2.7" fill="var(--logo-ink)" />
-    <circle cx="22" cy="16" r="2.7" fill="var(--accent-2)" />
+    <circle cx="16" cy="10" r="3" fill="var(--logo-ink)" />
+    <circle cx="9.5" cy="20" r="3" fill="var(--logo-ink)" />
+    <circle cx="22.5" cy="20" r="3" fill="var(--line-green)" />
   </svg>
 )
 

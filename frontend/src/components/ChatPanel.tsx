@@ -1,7 +1,11 @@
-import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from 'react'
+import { createPortal } from 'react-dom'
 import { api, providerName, type ModelInfo, type RepoSource, type SourceRef } from '../api'
+import { bulletLetter } from '../graphModel'
 import { Answer, type AnswerData } from './Answer'
-import { LayersIcon, LogoMark, PlusIcon, SendIcon, StopIcon } from './icons'
+import { InkBullet, LineStrip } from './Bullet'
+import { useLineMap } from '../lines'
+import { ArrowRightIcon, LayersIcon, PlusIcon, SendIcon, StopIcon } from './icons'
 
 type Status = 'searching' | 'streaming' | 'done' | 'stopped' | 'error'
 
@@ -44,14 +48,17 @@ interface Props {
   scopeName: string
   repos: RepoSource[]
   model: ModelInfo | null
-  tabs: ReactNode
+  /** The place in the top band for the scope and "New chat" */
+  bandSlot: HTMLElement | null
   /** Hidden instead of unmounted, so an answer keeps streaming while the graph is shown */
   hidden: boolean
   ref?: Ref<ChatHandle>
   onShowInGraph: (source: SourceRef) => void
+  /** Opens the graph with one folder category highlighted */
+  onOpenLine: (name: string) => void
 }
 
-export function ChatPanel({ sourceId, scopeName, repos, model, tabs, hidden, ref, onShowInGraph }: Props) {
+export function ChatPanel({ sourceId, scopeName, repos, model, bandSlot, hidden, ref, onShowInGraph, onOpenLine }: Props) {
   const [messages, setMessages] = useState<Message[]>(loadMessages)
   const [question, setQuestion] = useState('')
   const abort = useRef<AbortController | null>(null)
@@ -61,6 +68,8 @@ export function ChatPanel({ sourceId, scopeName, repos, model, tabs, hidden, ref
 
   const busy = messages.some((m) => m.status === 'searching' || m.status === 'streaming')
   const readyCount = repos.filter((r) => r.status === 'READY').length
+  const scopeRepo = repos.find((r) => r.id === sourceId)
+  const lines = useLineMap(scopeRepo)?.lines ?? []
 
   useEffect(() => {
     if (busy) return
@@ -77,13 +86,14 @@ export function ChatPanel({ sourceId, scopeName, repos, model, tabs, hidden, ref
     if (el && pinnedToBottom.current) el.scrollTop = el.scrollHeight
   }, [messages])
 
-  // Grow the textarea with its content, up to the CSS max-height
+  // Grow the textarea with its content, up to the CSS max-height. A hidden chat measures 0, so it is measured again
+  // when it is shown (the app may open on the graph)
   useEffect(() => {
     const el = input.current
-    if (!el) return
+    if (!el || hidden) return
     el.style.height = 'auto'
     el.style.height = `${el.scrollHeight}px`
-  }, [question])
+  }, [question, hidden])
 
   function update(id: string, change: (m: Message) => Message) {
     setMessages((all) => all.map((m) => (m.id === id ? change(m) : m)))
@@ -146,18 +156,22 @@ export function ChatPanel({ sourceId, scopeName, repos, model, tabs, hidden, ref
 
   return (
     <main className="chat" hidden={hidden}>
-      <header className="chat-header">
-        <div className="header-left">
-          {tabs}
-          <div className="scope">
-            <span className="scope-label">Asking</span>
-            <span className="scope-name">{scopeName}</span>
-          </div>
-        </div>
-        <button className="ghost-button" onClick={newChat} disabled={messages.length === 0}>
-          <PlusIcon /> New chat
-        </button>
-      </header>
+      {!hidden &&
+        bandSlot &&
+        createPortal(
+          <>
+            <div className="scope">
+              <span className="scope-label">Asking</span>
+              <InkBullet>{sourceId === null ? <LayersIcon /> : bulletLetter(scopeName)}</InkBullet>
+              <span className="scope-name">{scopeName}</span>
+              <LineStrip source={scopeRepo} />
+            </div>
+            <button className="band-button" onClick={newChat} disabled={messages.length === 0}>
+              <PlusIcon /> New chat
+            </button>
+          </>,
+          bandSlot,
+        )}
 
       <div
         className="messages"
@@ -170,7 +184,6 @@ export function ChatPanel({ sourceId, scopeName, repos, model, tabs, hidden, ref
         <div className="thread">
           {messages.length === 0 && (
             <div className="empty">
-              <LogoMark className="empty-logo" />
               <h2>What do you want to know about {scopeName}?</h2>
               <p>
                 Answers come only from the indexed code, with numbered citations you can click to see the exact lines.
@@ -181,14 +194,42 @@ export function ChatPanel({ sourceId, scopeName, repos, model, tabs, hidden, ref
                   <span>Add a repository in the sidebar first. Indexing a mid-sized project takes a few minutes.</span>
                 </div>
               ) : (
-                <div className="examples">
+                <ul className="examples" aria-label="Example questions">
                   {EXAMPLES.map((example) => (
-                    <button key={example.title} onClick={() => ask(example.question)}>
-                      <span className="example-title">{example.title}</span>
-                      <span>{example.question}</span>
-                    </button>
+                    <li key={example.title}>
+                      <button onClick={() => ask(example.question)}>
+                        <span className="example-title">{example.title}</span>
+                        <span className="example-question">{example.question}</span>
+                        <ArrowRightIcon />
+                      </button>
+                    </li>
                   ))}
-                </div>
+                </ul>
+              )}
+              {lines.length > 0 && (
+                <section className="lines-board" aria-label={`Folders of ${scopeName}`}>
+                  <h3 className="section-label">Lines in {scopeName}</h3>
+                  <ul>
+                    {lines.map((line) => (
+                      <li key={line.name}>
+                        <button onClick={() => onOpenLine(line.name)} title={`Show the ${line.name} folder in the graph`}>
+                          <span className="bullet" style={{ background: line.color, color: line.ink }} aria-hidden="true">
+                            {line.letter}
+                          </span>
+                          <span className="line-name">{line.name}</span>
+                          <span className="line-count">
+                            {line.count > 0
+                              ? `${line.count} ${line.count === 1 ? 'type' : 'types'}`
+                              : `${line.tests} ${line.tests === 1 ? 'test' : 'tests'}`}
+                          </span>
+                          <span className="line-go" aria-hidden="true">
+                            <ArrowRightIcon />
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               )}
             </div>
           )}
@@ -213,8 +254,17 @@ export function ChatPanel({ sourceId, scopeName, repos, model, tabs, hidden, ref
                   }
                 />
               )}
-              {message.status === 'stopped' && <div className="status-note">Stopped.</div>}
-              {message.status === 'error' && <div className="answer error">{message.error}</div>}
+              {message.status === 'stopped' && (
+                <div className="status-note">
+                  <span className="stamp">Stopped</span>
+                </div>
+              )}
+              {message.status === 'error' && (
+                <div className="status-note error" role="alert">
+                  <span className="stamp">Error</span>
+                  {message.error}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -239,11 +289,11 @@ export function ChatPanel({ sourceId, scopeName, repos, model, tabs, hidden, ref
           />
           {busy ? (
             <button type="button" className="send stop" onClick={() => abort.current?.abort()} title="Stop">
-              <StopIcon />
+              <StopIcon /> Stop
             </button>
           ) : (
             <button type="submit" className="send" disabled={!question.trim()} title="Ask (Enter)">
-              <SendIcon />
+              <SendIcon /> Ask
             </button>
           )}
         </div>

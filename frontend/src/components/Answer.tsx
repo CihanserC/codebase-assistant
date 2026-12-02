@@ -2,6 +2,8 @@ import { useId, useRef, useState, type ComponentProps, type ReactNode } from 're
 import Markdown from 'react-markdown'
 import type { Guard, RepoSource, SourceRef } from '../api'
 import { fileUrl, linkCitations } from '../format'
+import { useLineMap } from '../lines'
+import { LineBullet } from './Bullet'
 import { CheckIcon, CopyIcon, ExternalIcon, GraphIcon, RefreshIcon, ShieldIcon } from './icons'
 
 export interface AnswerData {
@@ -27,6 +29,13 @@ const GUARD_NOTES: Record<Guard, string> = {
   no_context: 'nothing relevant in the indexed code, not answered from general knowledge',
   off_topic: 'not a question about the code',
   injection: 'looks like prompt injection, not sent to the model',
+}
+
+/** The stamp on an answer the guardrails stopped: each outcome reads differently at a glance */
+const GUARD_STAMPS: Record<Guard, string> = {
+  no_context: 'Not found',
+  off_topic: 'Off topic',
+  injection: 'Blocked',
 }
 
 export function Answer({ answer, streaming, repos, onRetry, onShowInGraph }: Props) {
@@ -58,9 +67,10 @@ export function Answer({ answer, streaming, repos, onRetry, onShowInGraph }: Pro
   }
 
   return (
-    <div className={`answer ${answer.grounded ? '' : 'not-grounded'}`}>
+    <div className={`answer ${answer.grounded ? '' : `not-grounded guard-${answer.guard ?? 'no_context'}`}`}>
       {!answer.grounded && !streaming && (
         <div className="guard-note">
+          <span className="stamp">{GUARD_STAMPS[answer.guard ?? 'no_context']}</span>
           <ShieldIcon /> Guardrail: {GUARD_NOTES[answer.guard ?? 'no_context']}
         </div>
       )}
@@ -70,7 +80,9 @@ export function Answer({ answer, streaming, repos, onRetry, onShowInGraph }: Pro
 
       {answer.sources.length > 0 && (
         <div className="sources" ref={sourcesRef}>
-          <h4>Sources</h4>
+          <h4>
+            Sources <span className="sources-count">{answer.sources.length}</span>
+          </h4>
           {answer.sources.map((source) => (
             <SourceItem key={`${id}-${source.number}`} source={source} repos={repos} onShowInGraph={onShowInGraph} />
           ))}
@@ -128,8 +140,10 @@ function SourceItem({
   repos: RepoSource[]
   onShowInGraph?: (source: SourceRef) => void
 }) {
-  const lines = source.startLine ? `:${source.startLine}-${source.endLine}` : ''
-  const repo = repos.find((r) => r.name === source.sourceName)
+  const lines = source.startLine ? `:${source.startLine}–${source.endLine}` : ''
+  const repo = repos.find((r) => (source.sourceId != null ? r.id === source.sourceId : r.name === source.sourceName))
+  // The folder category of the file, with the colour it has in the graph
+  const line = useLineMap(repo)?.lineOf(source.path) ?? null
   const url = repo && fileUrl(repo.location, source.path, source.startLine, source.endLine)
   const fileName = source.path.split('/').pop()
   const folder = source.path.slice(0, source.path.length - (fileName?.length ?? 0))
@@ -142,9 +156,12 @@ function SourceItem({
     <details className="source" data-number={source.number}>
       <summary>
         <span className="source-number">{source.number}</span>
+        {line ? <LineBullet line={line} small /> : <span className="bullet small none" aria-hidden="true" />}
         <span className="source-file" title={source.path}>
-          <span className="source-folder">{folder}</span>
-          {fileName}
+          <span className="source-folder">
+            <bdi>{folder}</bdi>
+          </span>
+          <span className="source-name-part">{fileName}</span>
           <span className="source-lines">{lines}</span>
         </span>
         {source.symbol && <span className="symbol">{source.symbol}</span>}

@@ -1,0 +1,985 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T06:32:13+00:00",
+  "title": "Design System: Codebase Assistant",
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "role": "primary",
+        "displayName": "Sign Ink",
+        "canonical": "#111111",
+        "oklch": "oklch(17.8% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "on-ink": {
+        "role": "neutral",
+        "displayName": "On Ink",
+        "canonical": "#ffffff",
+        "oklch": "oklch(100.0% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "on-ink-muted": {
+        "role": "neutral",
+        "displayName": "On-Ink Muted",
+        "canonical": "#b9b9b4",
+        "oklch": "oklch(78.4% 0.007 106.6)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252522",
+          "#42423e",
+          "#61615d",
+          "#83837e",
+          "#a5a5a0",
+          "#c9c9c6",
+          "#eeeeed"
+        ]
+      },
+      "band": {
+        "role": "primary",
+        "displayName": "Sign Band",
+        "canonical": "#111111",
+        "oklch": "oklch(17.8% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "on-band": {
+        "role": "neutral",
+        "displayName": "On Band",
+        "canonical": "#ffffff",
+        "oklch": "oklch(100.0% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "band-muted": {
+        "role": "neutral",
+        "displayName": "Band Muted",
+        "canonical": "#a8a8a3",
+        "oklch": "oklch(73.0% 0.007 106.6)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252522",
+          "#42423e",
+          "#61615d",
+          "#83837e",
+          "#a5a5a0",
+          "#c9c9c6",
+          "#eeeeed"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#ffffff",
+        "oklch": "oklch(100.0% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "Rail Grey",
+        "canonical": "#f1f1ef",
+        "oklch": "oklch(95.8% 0.003 106.4)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252524",
+          "#424240",
+          "#616160",
+          "#828281",
+          "#a5a5a3",
+          "#c9c9c8",
+          "#eeeeee"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Snippet Grey",
+        "canonical": "#f7f7f5",
+        "oklch": "oklch(97.6% 0.003 106.4)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252524",
+          "#424240",
+          "#616160",
+          "#828281",
+          "#a5a5a3",
+          "#c9c9c8",
+          "#eeeeee"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#e2e2de",
+        "oklch": "oklch(91.2% 0.005 106.5)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#42423f",
+          "#61615e",
+          "#82827f",
+          "#a5a5a1",
+          "#c9c9c7",
+          "#eeeeee"
+        ]
+      },
+      "rule-strong": {
+        "role": "neutral",
+        "displayName": "Strong Hairline",
+        "canonical": "#c4c4bf",
+        "oklch": "oklch(81.9% 0.007 106.6)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252522",
+          "#42423e",
+          "#61615d",
+          "#83837e",
+          "#a5a5a0",
+          "#c9c9c6",
+          "#eeeeed"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#111111",
+        "oklch": "oklch(17.8% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "canonical": "#5a5a56",
+        "oklch": "oklch(46.6% 0.006 106.6)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252522",
+          "#42423e",
+          "#61615d",
+          "#83837e",
+          "#a5a5a1",
+          "#c9c9c6",
+          "#eeeeed"
+        ]
+      },
+      "signal-yellow": {
+        "role": "secondary",
+        "displayName": "Signal Yellow",
+        "canonical": "#fccc0a",
+        "oklch": "oklch(86.2% 0.175 91.4)",
+        "tonalRamp": [
+          "#160800",
+          "#3f1a00",
+          "#643700",
+          "#865800",
+          "#a97b00",
+          "#cd9e00",
+          "#e5c76d",
+          "#f7eed5"
+        ]
+      },
+      "danger": {
+        "role": "status",
+        "displayName": "Danger Red",
+        "canonical": "#c8221a",
+        "oklch": "oklch(53.7% 0.201 28.9)",
+        "tonalRamp": [
+          "#240000",
+          "#600000",
+          "#900000",
+          "#b80304",
+          "#e13f32",
+          "#ff6756",
+          "#ffa797",
+          "#ffe5df"
+        ]
+      },
+      "warn": {
+        "role": "status",
+        "displayName": "Caution Amber",
+        "canonical": "#b35900",
+        "oklch": "oklch(56.3% 0.142 53.6)",
+        "tonalRamp": [
+          "#1c0300",
+          "#4d0300",
+          "#772100",
+          "#9c4400",
+          "#c2661c",
+          "#e98a46",
+          "#fab990",
+          "#ffeadd"
+        ]
+      },
+      "ok": {
+        "role": "status",
+        "displayName": "Go Green",
+        "canonical": "#00933c",
+        "oklch": "oklch(57.9% 0.165 148.6)",
+        "tonalRamp": [
+          "#001200",
+          "#003400",
+          "#005700",
+          "#007921",
+          "#199c45",
+          "#4bc067",
+          "#97dda2",
+          "#e0f5e3"
+        ]
+      },
+      "dark-ground": {
+        "role": "neutral",
+        "displayName": "Paper (dark theme)",
+        "canonical": "#121211",
+        "oklch": "oklch(18.2% 0.002 106.6)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252524",
+          "#424241",
+          "#616160",
+          "#828281",
+          "#a5a5a4",
+          "#c9c9c8",
+          "#eeeeee"
+        ]
+      },
+      "dark-rail": {
+        "role": "neutral",
+        "displayName": "Rail Grey (dark theme)",
+        "canonical": "#1a1a19",
+        "oklch": "oklch(21.7% 0.002 106.6)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252524",
+          "#424241",
+          "#616160",
+          "#828281",
+          "#a5a5a4",
+          "#c9c9c8",
+          "#eeeeee"
+        ]
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "Snippet Grey (dark theme)",
+        "canonical": "#1f1f1d",
+        "oklch": "oklch(23.9% 0.004 106.7)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#424240",
+          "#61615f",
+          "#828280",
+          "#a5a5a2",
+          "#c9c9c7",
+          "#eeeeee"
+        ]
+      },
+      "dark-rule": {
+        "role": "neutral",
+        "displayName": "Hairline (dark theme)",
+        "canonical": "#2d2d2a",
+        "oklch": "oklch(29.6% 0.005 106.7)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#42423f",
+          "#61615e",
+          "#82827f",
+          "#a5a5a1",
+          "#c9c9c7",
+          "#eeeeee"
+        ]
+      },
+      "dark-rule-strong": {
+        "role": "neutral",
+        "displayName": "Strong Hairline (dark theme)",
+        "canonical": "#45453f",
+        "oklch": "oklch(38.8% 0.010 106.9)",
+        "tonalRamp": [
+          "#0b0b09",
+          "#252521",
+          "#42423c",
+          "#62625b",
+          "#83837c",
+          "#a5a59f",
+          "#c9c9c5",
+          "#eeeeed"
+        ]
+      },
+      "dark-text": {
+        "role": "neutral",
+        "displayName": "Text (dark theme)",
+        "canonical": "#f2f2ee",
+        "oklch": "oklch(96.0% 0.005 106.5)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#42423f",
+          "#61615e",
+          "#82827f",
+          "#a5a5a1",
+          "#c9c9c7",
+          "#eeeeee"
+        ]
+      },
+      "dark-muted": {
+        "role": "neutral",
+        "displayName": "Muted (dark theme)",
+        "canonical": "#a6a69f",
+        "oklch": "oklch(72.3% 0.010 106.6)",
+        "tonalRamp": [
+          "#0b0b09",
+          "#252521",
+          "#42423c",
+          "#62625b",
+          "#83837c",
+          "#a5a59e",
+          "#c9c9c5",
+          "#eeeeed"
+        ]
+      },
+      "dark-ink": {
+        "role": "primary",
+        "displayName": "Sign Ink (dark theme)",
+        "canonical": "#f2f2ee",
+        "oklch": "oklch(96.0% 0.005 106.5)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#42423f",
+          "#61615e",
+          "#82827f",
+          "#a5a5a1",
+          "#c9c9c7",
+          "#eeeeee"
+        ]
+      },
+      "dark-on-ink": {
+        "role": "neutral",
+        "displayName": "On Ink (dark theme)",
+        "canonical": "#111111",
+        "oklch": "oklch(17.8% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "dark-on-ink-muted": {
+        "role": "neutral",
+        "displayName": "On-Ink Muted (dark theme)",
+        "canonical": "#4a4a46",
+        "oklch": "oklch(40.8% 0.007 106.7)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252522",
+          "#42423e",
+          "#61615d",
+          "#83837e",
+          "#a5a5a1",
+          "#c9c9c6",
+          "#eeeeed"
+        ]
+      },
+      "dark-band": {
+        "role": "primary",
+        "displayName": "Sign Band (dark theme)",
+        "canonical": "#000000",
+        "oklch": "oklch(0.0% 0.000 0.0)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "dark-focus": {
+        "role": "secondary",
+        "displayName": "Focus Ink (dark theme)",
+        "canonical": "#f2f2ee",
+        "oklch": "oklch(95.8% 0.004 106.5)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "dark-danger": {
+        "role": "status",
+        "displayName": "Danger Red (dark theme)",
+        "canonical": "#ff6b5e",
+        "oklch": "oklch(70.9% 0.183 27.7)",
+        "tonalRamp": [
+          "#220000",
+          "#5b0000",
+          "#8a0000",
+          "#b21e1c",
+          "#da493f",
+          "#ff6f62",
+          "#ffaa9e",
+          "#ffe6e1"
+        ]
+      },
+      "dark-warn": {
+        "role": "status",
+        "displayName": "Caution Amber (dark theme)",
+        "canonical": "#ffa94d",
+        "oklch": "oklch(80.3% 0.146 64.6)",
+        "tonalRamp": [
+          "#1b0400",
+          "#4a0a00",
+          "#732700",
+          "#974900",
+          "#bd6c00",
+          "#e38f2e",
+          "#f5bc86",
+          "#fdebdb"
+        ]
+      },
+      "line-green": {
+        "role": "tertiary",
+        "displayName": "Line Green",
+        "canonical": "#00933c",
+        "oklch": "oklch(57.9% 0.165 148.6)",
+        "tonalRamp": [
+          "#001200",
+          "#003400",
+          "#005700",
+          "#007921",
+          "#199c45",
+          "#4bc067",
+          "#97dda2",
+          "#e0f5e3"
+        ]
+      },
+      "line-blue": {
+        "role": "tertiary",
+        "displayName": "Line Blue",
+        "canonical": "#0039a6",
+        "oklch": "oklch(39.6% 0.183 262.0)",
+        "tonalRamp": [
+          "#000729",
+          "#00136f",
+          "#0033a0",
+          "#2058c7",
+          "#417cee",
+          "#63a1ff",
+          "#9ec9ff",
+          "#e1efff"
+        ]
+      },
+      "line-orange": {
+        "role": "tertiary",
+        "displayName": "Line Orange",
+        "canonical": "#ff6319",
+        "oklch": "oklch(69.3% 0.204 40.9)",
+        "tonalRamp": [
+          "#240000",
+          "#5f0000",
+          "#8f0000",
+          "#b71300",
+          "#e04500",
+          "#ff6d28",
+          "#ffaa84",
+          "#ffe6da"
+        ]
+      },
+      "line-purple": {
+        "role": "tertiary",
+        "displayName": "Line Purple",
+        "canonical": "#b933ad",
+        "oklch": "oklch(56.8% 0.214 331.9)",
+        "tonalRamp": [
+          "#1d001a",
+          "#4f004a",
+          "#7a0072",
+          "#a01095",
+          "#c641ba",
+          "#ee68df",
+          "#fea6f2",
+          "#ffe5fc"
+        ]
+      },
+      "line-red": {
+        "role": "tertiary",
+        "displayName": "Line Red",
+        "canonical": "#ee352e",
+        "oklch": "oklch(62.0% 0.221 28.0)",
+        "tonalRamp": [
+          "#260000",
+          "#640000",
+          "#960000",
+          "#bf0000",
+          "#e92f29",
+          "#ff5c4f",
+          "#ffa293",
+          "#ffe4de"
+        ]
+      },
+      "line-cyan": {
+        "role": "tertiary",
+        "displayName": "Line Cyan",
+        "canonical": "#00add0",
+        "oklch": "oklch(69.1% 0.125 219.2)",
+        "tonalRamp": [
+          "#000f19",
+          "#002e48",
+          "#004e6e",
+          "#007091",
+          "#0093b5",
+          "#20b7da",
+          "#8ad6ee",
+          "#ddf3fa"
+        ]
+      },
+      "line-brown": {
+        "role": "tertiary",
+        "displayName": "Line Brown",
+        "canonical": "#996633",
+        "oklch": "oklch(55.4% 0.094 63.7)",
+        "tonalRamp": [
+          "#160700",
+          "#3f1900",
+          "#633500",
+          "#865420",
+          "#aa7643",
+          "#cf9865",
+          "#e6c1a0",
+          "#f8ece2"
+        ]
+      },
+      "line-lime": {
+        "role": "tertiary",
+        "displayName": "Line Lime",
+        "canonical": "#6cbe45",
+        "oklch": "oklch(72.4% 0.176 137.1)",
+        "tonalRamp": [
+          "#001100",
+          "#003200",
+          "#005400",
+          "#237600",
+          "#489915",
+          "#6bbd44",
+          "#a5db90",
+          "#e4f4dd"
+        ]
+      },
+      "line-magenta": {
+        "role": "tertiary",
+        "displayName": "Line Magenta",
+        "canonical": "#e5007e",
+        "oklch": "oklch(59.9% 0.244 358.4)",
+        "tonalRamp": [
+          "#25000b",
+          "#630024",
+          "#950040",
+          "#be0060",
+          "#e80b81",
+          "#ff4aa3",
+          "#ff9ac8",
+          "#ffe2ee"
+        ]
+      },
+      "line-slate": {
+        "role": "tertiary",
+        "displayName": "Line Slate",
+        "canonical": "#4d5357",
+        "oklch": "oklch(43.8% 0.010 236.8)",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#212629",
+          "#3d4347",
+          "#5c6266",
+          "#7d8388",
+          "#9fa6ab",
+          "#c5cacd",
+          "#edeff0"
+        ]
+      },
+      "line-other": {
+        "role": "tertiary",
+        "displayName": "Transit Grey (other)",
+        "canonical": "#a7a9ac",
+        "oklch": "oklch(73.4% 0.005 258.3)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#404245",
+          "#5f6164",
+          "#808285",
+          "#a3a5a8",
+          "#c8c9cb",
+          "#eeeeef"
+        ]
+      },
+      "focus": {
+        "role": "secondary",
+        "displayName": "Focus Ink",
+        "canonical": "#111111",
+        "oklch": "oklch(17.8% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "line-grey": {
+        "role": "tertiary",
+        "displayName": "Line Grey",
+        "canonical": "#808183",
+        "oklch": "oklch(60.5% 0.003 286.3)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Empty-chat heading; 26px under 760px."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Graph empty and error states."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Product name on the band, answer markdown headings; graph card title at 16px."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Root interface size, tabular numerals."
+      },
+      "reading": {
+        "displayName": "Reading",
+        "purpose": "Answer prose, max 72ch; the question sign at weight 600."
+      },
+      "control": {
+        "displayName": "Control",
+        "purpose": "Buttons and tabs, 13.5-14.5px heavy."
+      },
+      "label": {
+        "displayName": "Sign Label",
+        "purpose": "Tracked uppercase section labels, kind badges, example titles."
+      },
+      "stamp": {
+        "displayName": "Stamp",
+        "purpose": "State stamps: FAILED, STOPPED, ERROR, OFF TOPIC."
+      },
+      "mono": {
+        "displayName": "Code",
+        "purpose": "Code blocks and inline code."
+      },
+      "mono-path": {
+        "displayName": "Path",
+        "purpose": "Source paths in the sources table; folder part muted."
+      }
+    },
+    "shadows": [
+      {
+        "name": "float",
+        "value": "0 2px 10px rgba(17, 17, 17, 0.08), 0 1px 2px rgba(17, 17, 17, 0.06)",
+        "purpose": "Panels floating over the graph canvas: toolbar, legend, detail card. Light theme."
+      },
+      {
+        "name": "float-dark",
+        "value": "0 2px 12px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.4)",
+        "purpose": "The same floating panels in the dark theme."
+      },
+      {
+        "name": "focus-halo",
+        "value": "0 0 0 3px color-mix(in srgb, var(--focus) 25%, transparent)",
+        "purpose": "Focus ring on inputs and graph search (28% on the composer). A ring, not elevation."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-signal",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "All movement: exchange rise, example arrow nudge, progress slide, citation flash."
+      },
+      {
+        "name": "duration-state",
+        "value": "150ms",
+        "purpose": "Colour, background and border transitions on hover and active; graph opacity transitions."
+      },
+      {
+        "name": "duration-move",
+        "value": "200ms",
+        "purpose": "Arrow nudge (translateX 4px) on directory-board rows."
+      },
+      {
+        "name": "rise",
+        "value": "220ms cubic-bezier(0.22, 1, 0.36, 1), from opacity 0 and translateY(6px)",
+        "purpose": "Each new question and answer entering the thread."
+      },
+      {
+        "name": "flash",
+        "value": "1.4s cubic-bezier(0.22, 1, 0.36, 1), signal yellow held 0-30% then settles",
+        "purpose": "The source row a citation disc just opened."
+      },
+      {
+        "name": "progress-slide",
+        "value": "1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite, 35%-wide ink bar",
+        "purpose": "Indeterminate indexing progress on a repository plate."
+      },
+      {
+        "name": "pulse-dot",
+        "value": "1.2s ease-in-out infinite, staggered 0.15s",
+        "purpose": "Three-dot thinking indicator."
+      },
+      {
+        "name": "caret-blink",
+        "value": "0.9s steps(2) infinite",
+        "purpose": "Block caret at the end of a streaming answer."
+      },
+      {
+        "name": "graph-fit",
+        "value": "300ms",
+        "purpose": "Graph camera fit to several search matches."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation: none; transition: none",
+        "purpose": "Everything stops under prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "graph-hint",
+        "value": "960px"
+      },
+      {
+        "name": "stacked",
+        "value": "760px"
+      }
+    ],
+    "layout": {
+      "bandHeight": "56px",
+      "railWidth": "304px",
+      "threadMaxWidth": "880px",
+      "proseMaxWidth": "72ch",
+      "graphDotGrid": "24px",
+      "graphCardWidth": "300px",
+      "module": "8px"
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ink action button (Index, Ask). Every primary action is ink.",
+      "html": "<button class='ds-btn-primary'><svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 19V5M5 12l7-7 7 7'/></svg>Ask</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;gap:6px;height:38px;padding:0 16px 0 12px;border:none;border-radius:4px;background:var(--ink,#111111);color:var(--on-ink,#ffffff);font:700 14px Archivo,system-ui,sans-serif;cursor:pointer;transition:background .15s}.ds-btn-primary:hover{background:color-mix(in srgb,var(--ink,#111111) 82%,var(--ground,#ffffff))}.ds-btn-primary:focus-visible{outline:2px solid var(--focus,#111111);outline-offset:2px}.ds-btn-primary:disabled{opacity:.4;cursor:default}"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Secondary action outlined in ink that floods ink on hover (Explain, Open on GitHub, Show in graph).",
+      "html": "<button class='ds-btn-ghost'>Explain this class</button>",
+      "css": ".ds-btn-ghost{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--ink,#111111);border-radius:4px;background:var(--ground,#ffffff);color:var(--text,#111111);font:600 13px Archivo,system-ui,sans-serif;cursor:pointer;transition:background .15s,color .15s}.ds-btn-ghost:hover{background:var(--ink,#111111);color:var(--on-ink,#ffffff)}.ds-btn-ghost:focus-visible{outline:2px solid var(--focus,#111111);outline-offset:2px}"
+    },
+    {
+      "name": "Band Button",
+      "kind": "button",
+      "refersTo": "button-band",
+      "description": "White button on the black sign band (New chat); hover answers in signal yellow.",
+      "html": "<div class='ds-band-demo'><button class='ds-btn-band'>+ New chat</button></div>",
+      "css": ".ds-band-demo{background:#111111;padding:12px 20px}.ds-btn-band{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border:none;border-radius:4px;background:#ffffff;color:#111111;font:700 13.5px Archivo,system-ui,sans-serif;cursor:pointer}.ds-btn-band:hover{background:#fccc0a}.ds-btn-band:focus-visible{outline:2px solid #fccc0a;outline-offset:-4px}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Hairline field; ink border and focus-ink halo on focus.",
+      "html": "<input class='ds-input' placeholder='Git URL or local folder'>",
+      "css": ".ds-input{font:400 13.5px Archivo,system-ui,sans-serif;color:var(--text,#111111);background:var(--ground,#ffffff);border:1px solid var(--rule-strong,#c4c4bf);border-radius:4px;padding:8px 12px}.ds-input::placeholder{color:var(--muted,#5a5a56)}.ds-input:focus{outline:none;border-color:var(--ink,#111111);box-shadow:0 0 0 3px color-mix(in srgb,var(--focus,#111111) 25%,transparent)}"
+    },
+    {
+      "name": "Sign Band Navigation",
+      "kind": "nav",
+      "refersTo": "band",
+      "description": "The black shell band with Chat and Graph tabs; the active tab carries a 4px white underline bar; the scope is a white disc bullet and the repository name.",
+      "html": "<nav class='ds-band'><span class='ds-brand'>Codebase Assistant</span><button class='ds-tab ds-active'>Chat</button><button class='ds-tab'>Graph</button><span class='ds-scope'>Asking <span class='ds-disc'>S</span><b>spring-petclinic</b></span></nav>",
+      "css": ".ds-band{display:flex;align-items:stretch;gap:24px;height:56px;padding:0 20px;background:#111111;color:#ffffff;font-family:Archivo,system-ui,sans-serif}.ds-brand{display:flex;align-items:center;font-size:17px;font-weight:800;letter-spacing:-.01em}.ds-tab{padding:0 14px;border:none;border-top:4px solid transparent;border-bottom:4px solid transparent;background:transparent;color:#a8a8a3;font:700 14.5px Archivo,system-ui,sans-serif;cursor:pointer;transition:color .15s,border-color .15s}.ds-tab:hover{color:#ffffff}.ds-tab.ds-active{color:#ffffff;border-bottom-color:#ffffff}.ds-tab:focus-visible{outline:2px solid #fccc0a;outline-offset:-4px}.ds-scope{display:flex;align-items:center;gap:10px;color:#a8a8a3;font-size:13px}.ds-scope b{color:#ffffff;font-size:15px}.ds-disc{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#ffffff;color:#111111;font-size:13px;font-weight:800}"
+    },
+    {
+      "name": "Route Bullets",
+      "kind": "chip",
+      "refersTo": "route-bullet",
+      "description": "Folder categories as lettered line-colour bullets; ink bullets for repositories; a hollow stop for an uncategorised file.",
+      "html": "<div class='ds-bullets'><span class='ds-bullet' style='background:#00933c;color:#ffffff'>O</span><span class='ds-bullet' style='background:#0039a6;color:#ffffff'>V</span><span class='ds-bullet' style='background:#ff6319;color:#111111'>M</span><span class='ds-bullet' style='background:#808183;color:#111111'>S</span><span class='ds-bullet ds-ink'>N</span><span class='ds-bullet ds-small' style='background:#b933ad;color:#ffffff'>P</span><span class='ds-bullet ds-none'></span></div>",
+      "css": ".ds-bullets{display:flex;gap:8px;align-items:center}.ds-bullet{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;font:800 13px/1 Archivo,system-ui,sans-serif}.ds-bullet.ds-small{width:20px;height:20px;font-size:11px}.ds-bullet.ds-ink{background:var(--ink,#111111);color:var(--on-ink,#ffffff)}.ds-bullet.ds-none{width:20px;height:20px;border:2px solid var(--rule-strong,#c4c4bf)}"
+    },
+    {
+      "name": "Repository Plate",
+      "kind": "card",
+      "refersTo": "repository-plate",
+      "description": "A fixed name plate per repository; selection floods it in ink; failure stamps it.",
+      "html": "<div class='ds-plates'><div class='ds-plate'><span class='ds-pb'>T</span><b>TSP</b><small>9 files · 55 chunks · 21 days ago</small><span class='ds-stamp'>Failed</span></div><div class='ds-plate ds-selected'><span class='ds-pb'>S</span><b>spring-petclinic</b><small>105 files · 559 chunks · 21 days ago</small></div></div>",
+      "css": ".ds-plates{display:flex;flex-direction:column;gap:8px;width:272px;padding:16px;background:var(--rail,#f1f1ef);font-family:Archivo,system-ui,sans-serif}.ds-plate{display:grid;grid-template-columns:auto 1fr;column-gap:10px;row-gap:2px;align-items:center;padding:10px 12px;border:1px solid var(--rule,#e2e2de);border-radius:6px;background:var(--ground,#ffffff);color:var(--text,#111111);font-size:15px;transition:background .15s,border-color .15s,color .15s}.ds-plate:hover{border-color:var(--rule-strong,#c4c4bf)}.ds-plate small{grid-column:2;color:var(--muted,#5a5a56);font-size:12px}.ds-pb{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--ink,#111111);color:var(--on-ink,#ffffff);font-size:13px;font-weight:800}.ds-plate.ds-selected{background:var(--ink,#111111);border-color:var(--ink,#111111);color:var(--on-ink,#ffffff)}.ds-plate.ds-selected small{color:var(--on-ink-muted,#b9b9b4)}.ds-plate.ds-selected .ds-pb{background:var(--on-ink,#ffffff);color:var(--ink,#111111)}.ds-stamp{grid-column:2;justify-self:start;margin-top:6px;padding:1px 6px;border:2px solid currentColor;border-radius:3px;color:var(--danger,#c8221a);font-size:11px;font-weight:800;letter-spacing:.08em;line-height:1.4;text-transform:uppercase}"
+    },
+    {
+      "name": "Sources Table",
+      "kind": "custom",
+      "refersTo": "citation-disc",
+      "description": "Sources under a 3px ink rule: citation disc, category bullet, mono path with the folder muted, score with an ink bar.",
+      "html": "<div class='ds-sources'><h4>Sources <span>2</span></h4><div class='ds-row'><span class='ds-cite'>1</span><span class='ds-b' style='background:#00933c;color:#ffffff'>O</span><code><span class='ds-dim'>…petclinic/owner/</span>OwnerController.java<span class='ds-dim'>:148-151</span></code><span class='ds-score'>0.61<i><b style='width:61%'></b></i></span></div><div class='ds-row'><span class='ds-cite'>2</span><span class='ds-b' style='background:#808183;color:#111111'>S</span><code><span class='ds-dim'>…petclinic/service/</span>ClinicServiceTests.java<span class='ds-dim'>:109-126</span></code><span class='ds-score'>0.59<i><b style='width:59%'></b></i></span></div></div>",
+      "css": ".ds-sources{width:560px;border-top:3px solid var(--ink,#111111);font-family:Archivo,system-ui,sans-serif}.ds-sources h4{margin:0;padding:10px 0 6px;color:var(--muted,#5a5a56);font-size:11.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.ds-sources h4 span{color:var(--text,#111111)}.ds-row{display:flex;align-items:center;gap:10px;min-height:42px;padding:6px;border-bottom:1px solid var(--rule,#e2e2de);transition:background .15s;cursor:pointer}.ds-row:hover{background:var(--rail,#f1f1ef)}.ds-row code{font:600 12.5px 'JetBrains Mono',Consolas,ui-monospace,monospace}.ds-dim{color:var(--muted,#5a5a56);font-weight:400}.ds-cite{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--ink,#111111);color:var(--on-ink,#ffffff);font-size:11px;font-weight:800;transition:background .15s,color .15s}.ds-cite:hover{background:#fccc0a;color:#111111}.ds-b{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;font-size:11px;font-weight:800}.ds-score{display:inline-flex;align-items:center;gap:8px;margin-left:auto;font:12px 'JetBrains Mono',Consolas,monospace}.ds-score i{display:block;width:44px;height:4px;border-radius:2px;background:var(--rule,#e2e2de);overflow:hidden}.ds-score b{display:block;height:100%;background:var(--ink,#111111)}"
+    },
+    {
+      "name": "Graph Toolbar Controls",
+      "kind": "chip",
+      "refersTo": "segmented-active",
+      "description": "Floating graph toolbar: segmented view switch with an ink-flooded active option, and filter chips whose checked state takes an ink border.",
+      "html": "<div class='ds-bar'><div class='ds-seg'><button>Classes</button><button class='ds-on'>By folder</button><button>Packages</button></div><label class='ds-chip'><input type='checkbox' checked> extends</label><label class='ds-chip'><input type='checkbox'> tests</label></div>",
+      "css": ".ds-bar{display:flex;gap:8px;align-items:center;width:fit-content;padding:6px;border:1px solid var(--rule-strong,#c4c4bf);border-radius:6px;background:var(--ground,#ffffff);box-shadow:0 2px 10px rgba(17,17,17,.08),0 1px 2px rgba(17,17,17,.06);font-family:Archivo,system-ui,sans-serif}.ds-seg{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--rule-strong,#c4c4bf);border-radius:4px}.ds-seg button{padding:4px 10px;border:none;border-radius:3px;background:transparent;color:var(--muted,#5a5a56);font:600 13px Archivo,system-ui,sans-serif;cursor:pointer;transition:background .15s,color .15s}.ds-seg button:hover{color:var(--text,#111111)}.ds-seg button.ds-on{background:var(--ink,#111111);color:var(--on-ink,#ffffff)}.ds-seg button:focus-visible{outline:2px solid var(--focus,#111111);outline-offset:2px}.ds-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid var(--rule-strong,#c4c4bf);border-radius:4px;color:var(--muted,#5a5a56);font-size:13px;font-weight:600;cursor:pointer}.ds-chip:has(input:checked){border-color:var(--ink,#111111);color:var(--text,#111111)}.ds-chip input{margin:0;accent-color:var(--ink,#111111)}.ds-chip:has(input:focus-visible){outline:2px solid var(--focus,#111111);outline-offset:2px}"
+    },
+    {
+      "name": "Question Sign and Stamp",
+      "kind": "custom",
+      "refersTo": "question-sign",
+      "description": "The user's question as an ink sign panel; a guarded answer stamped OFF TOPIC in caution amber.",
+      "html": "<div class='ds-ex'><div class='ds-q'>What is the capital of Turkey?</div><p class='ds-guard'><span class='ds-st'>Off topic</span> Guardrail: not a question about the code</p></div>",
+      "css": ".ds-ex{width:560px;font-family:Archivo,system-ui,sans-serif}.ds-q{width:fit-content;max-width:80%;margin-left:auto;padding:12px 18px;border-radius:6px;background:var(--ink,#111111);color:var(--on-ink,#ffffff);font-size:16px;font-weight:600}.ds-guard{display:flex;align-items:center;gap:8px;margin-top:20px;color:var(--muted,#5a5a56);font-size:13px;font-weight:600}.ds-st{padding:1px 6px;border:2px solid currentColor;border-radius:3px;color:var(--warn,#b35900);font-size:11px;font-weight:800;letter-spacing:.08em;line-height:1.4;text-transform:uppercase}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Transit Standards Manual",
+    "overview": "Codebase Assistant is signed like a city transit system. A solid black sign band runs across the top as the shell, the working ground is plain white with a cool grey rail beside it, and the only saturated colour belongs to folder categories, drawn as flat enamel \"line\" colours in lettered round route bullets. The same category is the same bullet in an answer's source row, in the graph's folder box and in the graph legend, so the eye can follow one line from a cited answer into the code map. Everything else is ink and paper: black primary buttons, hairline rules, a 3px black rule heading every table, tracked uppercase labels like a sign's header.\n\nThe density is that of a working instrument for long reading sessions. Type is a single grotesk (Archivo) with heavy weights for signs and a plain 15–16px reading body; JetBrains Mono carries paths, line numbers, scores and the graph's live readout. Ink does the actions; signal yellow marks what is selected, found or answering a click. States stamp themselves onto the thing they happened to (a bordered uppercase stamp: FAILED, STOPPED, OFF TOPIC) rather than replacing it.\n\nThe system is flat. Depth appears only where a panel floats over the graph canvas. The dark theme inverts the ground to near-black and the ink to near-white while the band stays pure black and the line colours stay exactly the same.",
+    "keyCharacteristics": [
+      "Black sign band shell (56px) with white type and a white underline bar on the active tab.",
+      "White ground, grey rail (#f1f1ef), hairline rules; 3px ink rule over every table-like list.",
+      "Flat enamel line colours, reserved for folder categories and drawn as lettered round bullets.",
+      "Ink for every primary action and for selection floods; signal yellow for selected, matched and just-cited.",
+      "Archivo for everything spoken, JetBrains Mono for everything read off the code.",
+      "Stamped states, not disappearing ones."
+    ],
+    "rules": [
+      {
+        "name": "The Lines Belong to Folders Rule",
+        "body": "Line colours mark folder categories and nothing else. Repositories and scopes are places, not lines: their bullets are ink, and a selected repository plate floods in ink, never in a line colour.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink Acts, Yellow Answers Rule",
+        "body": "Every action is ink; signal yellow is the response to the person (selected, matched, unlocked, just cited, hovered on a sign). Yellow never labels a primary action at rest.",
+        "section": "colors"
+      },
+      {
+        "name": "The Same Line Everywhere Rule",
+        "body": "A category's colour and letter are computed once per repository and shared by the source rows, the graph boxes and the legend; a category never changes colour between views.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sign Voice Rule",
+        "body": "Uppercase only appears tracked at 0.06–0.08em and heavy (700–800) at 10.5–12px, as on a sign header: section labels, stamps, match badges, edge kinds. The one large exception is the 26px/800 title over a top-level folder box in the graph, which must stay readable with the whole map in view. Never uppercase body or button text.",
+        "section": "typography"
+      },
+      {
+        "name": "The Code Speaks Mono Rule",
+        "body": "Anything read off the repository (paths, line numbers, symbols in the card, scores, elapsed time, prompt version, the graph readout) is JetBrains Mono; everything the interface says is Archivo.",
+        "section": "typography"
+      },
+      {
+        "name": "The Only Floats Float Rule",
+        "body": "A shadow means the panel sits over the graph canvas. Plates, cards, the composer and the question sign in the document flow stay flat and use borders.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** give every folder category its line colour and letter from the shared palette, in the same order (largest category first), so the bullet in a source row matches the graph box and the legend.",
+      "**Do** use ink (#111111 light, #f2f2ee dark) for every primary action and for selection floods, including selected repository plates.",
+      "**Do** use Signal Yellow (#fccc0a) with ink lettering for selected, matched, unlocked and just-cited states. It is never a line colour.",
+      "**Do** put a 3px ink rule over any table-like list (sources, the example directory board) and 1px hairlines between its rows.",
+      "**Do** mark states with a stamp on the affected element (FAILED, STOPPED, OFF TOPIC) and keep the element in place.",
+      "**Do** set paths, line numbers, scores and timings in JetBrains Mono, and labels in tracked uppercase Archivo at 11–12px.",
+      "**Do** keep transitions at 0.15s for colour and 0.2–0.22s with `cubic-bezier(0.22, 1, 0.36, 1)` for movement, and drop all motion under `prefers-reduced-motion`."
+    ],
+    "donts": [
+      "**Don't** use a line colour for anything that is not a folder category: not for repositories, buttons, links, or a selection flood.",
+      "**Don't** add shadows to anything that does not float over the graph canvas.",
+      "**Don't** introduce a second accent hue for actions; actions are ink.",
+      "**Don't** let a state replace its element; a failed repository stays a plate with a stamp on it.",
+      "**Don't** change a line colour between light and dark themes; only the neutrals and status colours shift."
+    ]
+  }
+}
