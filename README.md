@@ -23,7 +23,7 @@ Point it at a Git repository or a local folder. It indexes the code (Java, Kotli
 ## Features
 
 - **Index any repo:** a public Git URL (shallow clone) or a local folder. Indexing runs in the background and the UI shows live progress.
-- **Structure-aware chunking:** Java is split by class and method using an AST, Markdown by heading, and OpenAPI specs by endpoint and schema.
+- **Structure-aware chunking:** Java is split by class and method using an AST; Kotlin, C#, TypeScript, JavaScript and Python by type, method and top-level function; Markdown by heading, and OpenAPI specs by endpoint and schema.
 - **Hybrid search:** vector similarity plus PostgreSQL full-text search for identifiers such as `processCreationForm` or `owner_id`, merged with Reciprocal Rank Fusion. Each source shows whether it was found by meaning, by name, or both.
 - **Streaming answers:** tokens appear as they are generated over server-sent events, the sources are shown before the first token, and a stop button cancels generation.
 - **Cited answers:** every answer lists its sources with file path, line range, symbol and similarity score. Citations like `[2]` are clickable and open the snippet with line numbers, plus an "Open on GitHub/GitLab" link to the exact lines.
@@ -73,6 +73,7 @@ Fixed-size text windows cut methods in half, so each file type is split along it
 | File type | Split into | Example symbol |
 |---|---|---|
 | Java | One **outline** per class (signatures only, no bodies) and one chunk per method or constructor, including its Javadoc | `OwnerController#processCreationForm` |
+| Kotlin, C#, TypeScript, JavaScript, Python | One chunk per type; a large type becomes an outline plus one chunk per method. Top-level functions and multi-line declarations get a chunk each, the remaining lines (imports, constants) one more. The types and their lines come from the code graph's readers | `OrderService#create`, `useLineMap` |
 | Markdown | One chunk per heading section, keeping the heading path | `Setup > Docker` |
 | OpenAPI / Swagger | One chunk per endpoint and one per schema | `POST /owners` |
 | Anything else | Overlapping 60-line windows | — |
