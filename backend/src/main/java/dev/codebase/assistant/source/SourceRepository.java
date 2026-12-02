@@ -35,16 +35,22 @@ public class SourceRepository {
 	}
 
 	/**
-	 * Claims the source for indexing in one statement, so two requests at the same time cannot both start a job.
+	 * Claims the source for indexing in one statement, so two requests at the same time cannot both start a job. The
+	 * counts are kept: the previous index stays searchable until the new one is complete.
 	 *
 	 * @return false if the source is already being indexed (or does not exist)
 	 */
 	public boolean markIndexing(long id) {
-		return jdbc
-			.sql("UPDATE repo_source SET status = ?, error = NULL, file_count = 0, chunk_count = 0 "
-					+ "WHERE id = ? AND status <> ?")
+		return jdbc.sql("UPDATE repo_source SET status = ?, error = NULL WHERE id = ? AND status <> ?")
 			.params(SourceStatus.INDEXING.name(), id, SourceStatus.INDEXING.name())
 			.update() == 1;
+	}
+
+	/** Written when the files of a run are known, before the (slow) embedding starts. */
+	public void markStarted(long id, String commitSha, int fileCount, int skippedFiles) {
+		jdbc.sql("UPDATE repo_source SET commit_sha = ?, file_count = ?, chunk_count = 0, skipped_files = ? WHERE id = ?")
+			.params(commitSha, fileCount, skippedFiles, id)
+			.update();
 	}
 
 	public void updateProgress(long id, int fileCount, int chunkCount) {
@@ -53,16 +59,24 @@ public class SourceRepository {
 			.update();
 	}
 
-	public void markReady(long id, int fileCount, int chunkCount) {
-		jdbc.sql("UPDATE repo_source SET status = ?, file_count = ?, chunk_count = ?, indexed_at = now() WHERE id = ?")
-			.params(SourceStatus.READY.name(), fileCount, chunkCount, id)
+	/** The run's chunks become the live ones. */
+	public void markReady(long id, String indexRun, int fileCount, int chunkCount) {
+		jdbc.sql("UPDATE repo_source SET status = ?, index_run = ?, file_count = ?, chunk_count = ?, indexed_at = now() "
+				+ "WHERE id = ?")
+			.params(SourceStatus.READY.name(), indexRun, fileCount, chunkCount, id)
 			.update();
 	}
 
-	public void markFailed(long id, String error) {
-		jdbc.sql("UPDATE repo_source SET status = ?, error = ? WHERE id = ?")
-			.params(SourceStatus.FAILED.name(), error, id)
+	/** The previous index (if any) stays live, so the counts are those of the previous run. */
+	public void markFailed(long id, String error, int fileCount, int chunkCount, String commitSha) {
+		jdbc.sql("UPDATE repo_source SET status = ?, error = ?, file_count = ?, chunk_count = ?, commit_sha = ? "
+				+ "WHERE id = ?")
+			.params(SourceStatus.FAILED.name(), error, fileCount, chunkCount, commitSha, id)
 			.update();
+	}
+
+	public void markGraphBuilt(long id) {
+		jdbc.sql("UPDATE repo_source SET graph_built_at = now() WHERE id = ?").param(id).update();
 	}
 
 	/** Jobs run in memory, so anything still "in progress" after a restart was interrupted. */

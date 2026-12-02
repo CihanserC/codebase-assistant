@@ -137,13 +137,24 @@ interface Props {
   lineRequest: { name: string; key: number } | null
   /** Asks a question about the selected class or package in the chat */
   onAsk: (question: string) => void
+  /** Reloads the repositories, e.g. after a graph rebuild changed when the graph was built */
+  onSourcesChanged: () => void
 }
 
 /**
  * The code graph of one repository. A selected class (or package) can be inspected: what it uses and what uses it,
  * one or two steps away or transitively, optionally with everything else hidden, and any cycle it is part of.
  */
-export default function GraphPanel({ source, theme, bandSlot, focusRequest, onFocusHandled, lineRequest, onAsk }: Props) {
+export default function GraphPanel({
+  source,
+  theme,
+  bandSlot,
+  focusRequest,
+  onFocusHandled,
+  lineRequest,
+  onAsk,
+  onSourcesChanged,
+}: Props) {
   const [mode, setMode] = useState<Mode>(initialMode)
   const [showTests, setShowTests] = useState(false)
   const [hiddenKinds, setHiddenKinds] = useState<ReadonlySet<EdgeKind>>(new Set())
@@ -738,7 +749,10 @@ export default function GraphPanel({ source, theme, bandSlot, focusRequest, onFo
           loading={loading}
           error={error}
           working={working}
-          onRebuilt={() => setRevision((r) => r + 1)}
+          onRebuilt={() => {
+            setRevision((r) => r + 1)
+            onSourcesChanged()
+          }}
         />
 
         {selected && model && (

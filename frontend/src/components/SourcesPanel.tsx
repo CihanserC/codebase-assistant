@@ -146,7 +146,9 @@ function SourceCard({ source, selected, disabled, onSelect, onReindex, onRemove 
             ? `Indexing… ${source.fileCount} files · ${source.chunkCount} chunks`
             : source.status === 'FAILED'
               ? 'Indexing failed'
-              : `${source.fileCount} files · ${source.chunkCount} chunks${indexed ? ` · ${indexed}` : ''}`}
+              : `${source.fileCount} files · ${source.chunkCount} chunks${indexed ? ` · ${indexed}` : ''}${
+                  source.commitSha ? ` · ${source.commitSha.slice(0, 7)}` : ''
+                }`}
         </span>
         <span className="source-lines-row">
           <LineStrip source={source} max={8} />
@@ -155,6 +157,11 @@ function SourceCard({ source, selected, disabled, onSelect, onReindex, onRemove 
       {working && <div className="progress" role="progressbar" aria-label={`Indexing ${source.name}`} />}
       {source.status === 'FAILED' && <span className="stamp">Failed</span>}
       {source.error && <span className="error">{source.error}</span>}
+      {source.skippedFiles > 0 && (
+        <span className="muted-note" title="Raise assistant.ingestion.max-files to index them">
+          {source.skippedFiles.toLocaleString()} files left out by the file limit
+        </span>
+      )}
       <div className="source-actions">
         <button className="icon-button" onClick={onReindex} disabled={disabled || working} title="Re-index">
           <RefreshIcon />

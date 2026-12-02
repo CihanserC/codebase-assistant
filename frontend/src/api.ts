@@ -10,6 +10,12 @@ export interface RepoSource {
   error: string | null
   createdAt: string
   indexedAt: string | null
+  /** The indexed commit; null for a folder that is not a Git repository */
+  commitSha: string | null
+  /** Indexable files left out because the repository is larger than the file limit */
+  skippedFiles: number
+  /** When the code graph was last built (indexing or a graph rebuild) */
+  graphBuiltAt: string | null
 }
 
 export interface SourceRef {

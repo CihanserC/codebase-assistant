@@ -9,12 +9,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import dev.codebase.assistant.graph.GraphBuilder;
 import dev.codebase.assistant.graph.GraphBuilder.Graph;
 import dev.codebase.assistant.graph.GraphRepository;
 import dev.codebase.assistant.graph.GraphExtractors;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import dev.codebase.assistant.ingestion.RepoLoader.FileList;
 import dev.codebase.assistant.ingestion.RepoLoader.Workspace;
 import dev.codebase.assistant.ingestion.chunking.ChunkingService;
 import dev.codebase.assistant.ingestion.chunking.CodeChunk;
@@ -50,6 +52,8 @@ public class IngestionService {
 
 	private final VectorStore vectorStore;
 
+	private final ChunkRepository chunks;
+
 	private final GraphRepository graphs;
 
 	private final GraphExtractors graphExtractors = new GraphExtractors();
@@ -59,12 +63,13 @@ public class IngestionService {
 	private final long maxFileBytes;
 
 	public IngestionService(SourceRepository sources, RepoLoader loader, ChunkingService chunking,
-			VectorStore vectorStore, GraphRepository graphs, @Value("${assistant.ingestion.max-files}") int maxFiles,
+			VectorStore vectorStore, ChunkRepository chunks, GraphRepository graphs, @Value("${assistant.ingestion.max-files}") int maxFiles,
 			@Value("${assistant.ingestion.max-file-bytes}") long maxFileBytes) {
 		this.sources = sources;
 		this.loader = loader;
 		this.chunking = chunking;
 		this.vectorStore = vectorStore;
+		this.chunks = chunks;
 		this.graphs = graphs;
 		this.maxFiles = maxFiles;
 		this.maxFileBytes = maxFileBytes;
@@ -76,16 +81,35 @@ public class IngestionService {
 		if (count > 0) {
 			log.warn("Marked {} unfinished indexing job(s) as failed", count);
 		}
+		try {
+			chunks.createSourceIndex();
+			int stale = chunks.deleteStaleRuns();
+			if (stale > 0) {
+				log.info("Removed {} chunks of interrupted indexing runs", stale);
+			}
+		}
+		catch (RuntimeException ex) {
+			log.warn("Could not clean up the chunks of interrupted indexing runs: {}", ex.getMessage());
+		}
 	}
 
-	/** Runs in a background thread; progress is written to the repo_source table. */
+	/**
+	 * Runs in a background thread; progress is written to the repo_source table. The new chunks are written next to
+	 * the previous ones, which stay searchable until the new index is complete; a failed run removes only its own.
+	 */
 	@Async
 	public void ingest(long sourceId) {
 		RepoSource source = sources.findById(sourceId).orElseThrow();
+		String run = UUID.randomUUID().toString();
 		long started = System.currentTimeMillis();
 		try (Workspace workspace = loader.open(source.location())) {
-			deleteChunks(sourceId); // re-indexing replaces the old chunks
-			List<Path> files = loader.listFiles(workspace.root(), maxFiles, maxFileBytes);
+			FileList list = loader.listFiles(workspace.root(), maxFiles, maxFileBytes);
+			List<Path> files = list.files();
+			sources.markStarted(sourceId, workspace.commitSha(), files.size(), list.skipped());
+			if (list.skipped() > 0) {
+				log.warn("{} has more than {} indexable files: {} were left out", source.name(), maxFiles,
+						list.skipped());
+			}
 			log.info("Indexing {} ({} files)", source.name(), files.size());
 			// Parsing is cheap and embedding is slow, so the graph is ready long before the chunks are
 			buildGraph(sourceId, workspace.root(), files);
@@ -99,7 +123,7 @@ public class IngestionService {
 				}
 				String path = relativePath(workspace.root(), file);
 				for (CodeChunk chunk : chunking.chunk(path, content)) {
-					batch.add(toDocument(source, chunk));
+					batch.add(toDocument(source, run, chunk));
 					if (batch.size() == BATCH_SIZE) {
 						vectorStore.add(batch); // calls the embedding model, then inserts into pgvector
 						chunkCount += batch.size();
@@ -112,13 +136,21 @@ public class IngestionService {
 				vectorStore.add(batch);
 				chunkCount += batch.size();
 			}
-			sources.markReady(sourceId, files.size(), chunkCount);
-			log.info("Indexed {}: {} files, {} chunks in {} s", source.name(), files.size(), chunkCount,
-					(System.currentTimeMillis() - started) / 1000);
+			sources.markReady(sourceId, run, files.size(), chunkCount);
+			int removed = chunks.deleteOtherRuns(sourceId, run);
+			log.info("Indexed {}: {} files, {} chunks in {} s ({} old chunks removed)", source.name(), files.size(),
+					chunkCount, (System.currentTimeMillis() - started) / 1000, removed);
 		}
 		catch (Exception ex) {
 			log.error("Indexing {} failed", source.name(), ex);
-			sources.markFailed(sourceId, ex.getMessage());
+			try {
+				chunks.deleteRun(sourceId, run);
+			}
+			catch (RuntimeException cleanup) {
+				log.warn("Could not remove the chunks of the failed run: {}", cleanup.getMessage());
+			}
+			// The previous index (if any) is still live, so its numbers are shown
+			sources.markFailed(sourceId, ex.getMessage(), source.fileCount(), source.chunkCount(), source.commitSha());
 		}
 	}
 
@@ -133,7 +165,7 @@ public class IngestionService {
 	public GraphSummary rebuildGraph(long sourceId) throws IOException, GitAPIException {
 		RepoSource source = sources.findById(sourceId).orElseThrow();
 		try (Workspace workspace = loader.open(source.location())) {
-			List<Path> files = loader.listFiles(workspace.root(), maxFiles, maxFileBytes);
+			List<Path> files = loader.listFiles(workspace.root(), maxFiles, maxFileBytes).files();
 			Graph graph = buildGraph(sourceId, workspace.root(), files);
 			return graph == null ? new GraphSummary(0, 0) : new GraphSummary(graph.nodes().size(), graph.edges().size());
 		}
@@ -154,6 +186,7 @@ public class IngestionService {
 			}
 			Graph graph = builder.build();
 			graphs.replace(sourceId, graph);
+			sources.markGraphBuilt(sourceId);
 			log.info("Code graph: {} types, {} edges", graph.nodes().size(), graph.edges().size());
 			return graph;
 		}
@@ -168,14 +201,14 @@ public class IngestionService {
 	}
 
 	public void deleteChunks(long sourceId) {
-		vectorStore.delete("sourceId == '" + sourceId + "'");
+		chunks.deleteAll(sourceId);
 	}
 
 	/**
 	 * The embedded text starts with a small header (file + symbol). This "contextual" header helps retrieval:
 	 * a method body alone often doesn't mention the class or file it belongs to.
 	 */
-	static Document toDocument(RepoSource source, CodeChunk chunk) {
+	static Document toDocument(RepoSource source, String run, CodeChunk chunk) {
 		StringBuilder text = new StringBuilder("File: ").append(chunk.path()).append('\n');
 		if (chunk.symbol() != null) {
 			text.append("Symbol: ").append(chunk.symbol()).append('\n');
@@ -185,6 +218,7 @@ public class IngestionService {
 		Map<String, Object> metadata = new HashMap<>();
 		metadata.put("sourceId", String.valueOf(source.id()));
 		metadata.put("sourceName", source.name());
+		metadata.put("indexRun", run);
 		metadata.put("path", chunk.path());
 		metadata.put("type", chunk.type());
 		if (chunk.symbol() != null) {

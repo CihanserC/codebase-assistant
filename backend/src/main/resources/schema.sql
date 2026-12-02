@@ -37,3 +37,10 @@ CREATE TABLE IF NOT EXISTS code_edge (
     PRIMARY KEY (source_id, from_fqn, to_fqn, kind)
 );
 ALTER TABLE code_node ADD COLUMN IF NOT EXISTS is_test BOOLEAN NOT NULL DEFAULT false;
+-- The commit that was indexed (links to the hosted file point at it), files left out by the max-files limit, and when
+-- the code graph was last built (a graph rebuild does not change indexed_at)
+ALTER TABLE repo_source ADD COLUMN IF NOT EXISTS commit_sha TEXT;
+ALTER TABLE repo_source ADD COLUMN IF NOT EXISTS skipped_files INT NOT NULL DEFAULT 0;
+ALTER TABLE repo_source ADD COLUMN IF NOT EXISTS graph_built_at TIMESTAMPTZ;
+-- The indexing run whose chunks are live; the chunks of other runs (an interrupted or failed re-index) are removed
+ALTER TABLE repo_source ADD COLUMN IF NOT EXISTS index_run TEXT;

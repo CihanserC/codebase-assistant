@@ -204,6 +204,7 @@ export default function App() {
                 onFocusHandled={clearGraphFocus}
                 lineRequest={lineRequest}
                 onAsk={askFromGraph}
+                onSourcesChanged={refresh}
               />
             </Suspense>
           </ErrorBoundary>
