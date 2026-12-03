@@ -88,7 +88,13 @@ public class ChangeService {
 
 	public Refs refs(RepoSource source) throws IOException, GitAPIException {
 		try (Repository repository = git.open(source)) {
-			return new Refs(repository.getBranch(), GitRepositories.branches(repository));
+			// A source on a tag has no branch of that name: the tag is offered next to the branches
+			String main = source.ref() != null ? source.ref() : repository.getBranch();
+			List<String> branches = new ArrayList<>(GitRepositories.branches(repository));
+			if (!branches.contains(main)) {
+				branches.add(0, main);
+			}
+			return new Refs(main, branches);
 		}
 	}
 
@@ -136,9 +142,9 @@ public class ChangeService {
 			Analysis analysis = ChangeAnalyzer.analyze(diffs, baseFiles, headFiles,
 					rules.find(source.id()).map(RuleRepository.Stored::rules).orElse(null), hot);
 			log.info("Compared {} {}..{}: {} files, {} methods in {} ms", source.name(),
-					base == null || base.isBlank() ? repository.getBranch() : base, head, diffs.size(),
+					base == null || base.isBlank() ? baseId.getName().substring(0, 8) : base, head, diffs.size(),
 					analysis.methods().size(), System.currentTimeMillis() - started);
-			return new ChangeReport(new Side(base == null || base.isBlank() ? repository.getBranch() : base.strip(),
+			return new ChangeReport(new Side(base == null || base.isBlank() ? (source.ref() != null ? source.ref() : repository.getBranch()) : base.strip(),
 					baseId.getName()), new Side(head.strip(), headId.getName()),
 					mergeBase == null ? null : mergeBase.getName(), count, commits, analysis);
 		}

@@ -16,6 +16,10 @@ export interface RepoSource {
   skippedFiles: number
   /** When the code graph was last built (indexing or a graph rebuild) */
   graphBuiltAt: string | null
+  /** The branch or tag that is indexed; null for the default branch */
+  ref: string | null
+  /** An access token is stored for it (it is never returned) */
+  hasToken: boolean
 }
 
 export interface SourceRef {
@@ -113,8 +117,18 @@ export function providerName(provider: string): string {
 export const api = {
   getInfo: () => request<ModelInfo>('/api/info'),
   listSources: () => request<RepoSource[]>('/api/sources'),
-  addSource: (location: string) =>
-    request<RepoSource>('/api/sources', { method: 'POST', body: JSON.stringify({ location }) }),
+  /** ref: a branch or tag of a Git URL; accessToken: for a private https repository (stored, never returned) */
+  addSource: (location: string, ref?: string, accessToken?: string) =>
+    request<RepoSource>('/api/sources', {
+      method: 'POST',
+      body: JSON.stringify({ location, ref: ref || undefined, accessToken: accessToken || undefined }),
+    }),
+  /** The branches and tags of a remote repository, without cloning it; rejected with the reason (private, wrong token) */
+  remoteRefs: (location: string, accessToken?: string) =>
+    request<{ defaultBranch: string | null; branches: string[]; tags: string[] }>('/api/sources/remote-refs', {
+      method: 'POST',
+      body: JSON.stringify({ location, accessToken: accessToken || undefined }),
+    }),
   reindex: (id: number) => request<RepoSource>(`/api/sources/${id}/reindex`, { method: 'POST' }),
   deleteSource: (id: number) => request<void>(`/api/sources/${id}`, { method: 'DELETE' }),
   ask: (question: string, sourceId: number | null) =>

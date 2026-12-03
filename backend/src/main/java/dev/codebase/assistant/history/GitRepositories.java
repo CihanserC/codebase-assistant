@@ -16,12 +16,14 @@ import java.util.regex.Pattern;
 
 import dev.codebase.assistant.ingestion.RepoLoader;
 import dev.codebase.assistant.source.RepoSource;
+import dev.codebase.assistant.source.SourceRepository;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,20 +68,24 @@ public class GitRepositories {
 
 	private final Path cacheDir;
 
-	private final Map<Long, Object> locks = new ConcurrentHashMap<>();
+	/** One lock per mirror (several sources can share the mirror of a URL, each on its own branch). */
+	private final Map<String, Object> locks = new ConcurrentHashMap<>();
+
+	private final SourceRepository sources;
 
 	private final Map<Long, Long> fetchedAt = new ConcurrentHashMap<>();
 
-	public GitRepositories(@Value("${assistant.git.cache-dir:}") String cacheDir) {
+	public GitRepositories(SourceRepository sources, @Value("${assistant.git.cache-dir:}") String cacheDir) {
+		this.sources = sources;
 		this.cacheDir = cacheDir.isBlank() ? Path.of(System.getProperty("java.io.tmpdir"), "codebase-assistant-git")
 				: Path.of(cacheDir);
 	}
 
 	/** The repository with its history; the caller closes it. */
 	public Repository open(RepoSource source) throws IOException, GitAPIException {
-		synchronized (locks.computeIfAbsent(source.id(), key -> new Object())) {
+		synchronized (locks.computeIfAbsent(source.location(), key -> new Object())) {
 			if (RepoLoader.isGitUrl(source.location())) {
-				return mirror(source.id(), source.location());
+				return mirror(source.id(), source.location(), sources.accessToken(source.id()));
 			}
 			Path dir = Path.of(source.location());
 			if (!Files.isDirectory(dir.resolve(".git"))) {
@@ -102,18 +108,22 @@ public class GitRepositories {
 		fetchedAt.remove(source.id());
 	}
 
-	Repository mirror(long id, String uri) throws IOException, GitAPIException {
+	Repository mirror(long id, String uri, String token) throws IOException, GitAPIException {
 		Path dir = mirrorDir(uri);
+		CredentialsProvider credentials = RepoLoader.credentials(uri, token);
 		if (Files.isDirectory(dir.resolve("objects"))) {
 			Repository repository = new FileRepositoryBuilder().setGitDir(dir.toFile()).setMustExist(true).build();
 			long last = fetchedAt.getOrDefault(id, 0L);
 			if (System.currentTimeMillis() - last > FETCH_INTERVAL_MS) {
 				try (Git git = Git.wrap(repository)) {
-					git.fetch()
+					var fetch = git.fetch()
 						.setRemote("origin")
 						.setRefSpecs("+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
-						.setRemoveDeletedRefs(true)
-						.call();
+						.setRemoveDeletedRefs(true);
+					if (credentials != null) {
+						fetch.setCredentialsProvider(credentials);
+					}
+					fetch.call();
 					fetchedAt.put(id, System.currentTimeMillis());
 				}
 				catch (GitAPIException | RuntimeException ex) {
@@ -125,15 +135,17 @@ public class GitRepositories {
 		}
 		Files.createDirectories(dir.getParent());
 		log.info("Cloning the history of {}", uri);
-		try (Git git = Git.cloneRepository().setURI(uri).setDirectory(dir.toFile()).setBare(true)
-			.setCloneAllBranches(true)
-			.call()) {
+		var clone = Git.cloneRepository().setURI(uri).setDirectory(dir.toFile()).setBare(true).setCloneAllBranches(true);
+		if (credentials != null) {
+			clone.setCredentialsProvider(credentials);
+		}
+		try (Git git = clone.call()) {
 			fetchedAt.put(id, System.currentTimeMillis());
 			return new FileRepositoryBuilder().setGitDir(dir.toFile()).setMustExist(true).build();
 		}
 		catch (GitAPIException | RuntimeException ex) {
 			FileSystemUtils.deleteRecursively(dir);
-			throw ex;
+			throw RepoLoader.explain(ex, uri, null, token != null);
 		}
 	}
 
@@ -141,7 +153,7 @@ public class GitRepositories {
 		return cacheDir.resolve(hash(uri));
 	}
 
-	/** The branches by name, the default branch first. */
+	/** The branches by name, the branch checked out (the default one) first. */
 	public static List<String> branches(Repository repository) throws IOException {
 		String current = repository.getBranch();
 		List<String> names = new ArrayList<>();
@@ -157,6 +169,10 @@ public class GitRepositories {
 	 * fetched first. Null or blank means the default branch.
 	 */
 	public ObjectId resolve(Repository repository, RepoSource source, String ref) throws IOException {
+		if ((ref == null || ref.isBlank()) && source.ref() != null) {
+			// A source indexed on a branch or tag reads that one's history
+			return resolve(repository, source, source.ref());
+		}
 		if (ref == null || ref.isBlank()) {
 			ObjectId head = repository.resolve(Constants.HEAD);
 			if (head == null) {

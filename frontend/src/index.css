@@ -3432,3 +3432,36 @@ a.ghost-button {
     width: 100%;
   }
 }
+
+/* Adding a branch, a tag or a private repository */
+.add-options {
+  align-self: flex-start;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.add-options-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+
+.add-options-body input[type='password'] {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  background: var(--ground);
+  color: var(--text);
+  font: inherit;
+}
+
+.private-mark {
+  display: inline-flex;
+  margin-left: 6px;
+  color: var(--muted);
+  vertical-align: -2px;
+}

@@ -108,3 +108,10 @@ CREATE TABLE IF NOT EXISTS package_summary (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (source_id, package_name)
 );
+
+-- A branch or tag to index (null: the repository's default branch), and the access token for a private repository.
+-- The token is never returned by the API; the same URL on another branch or tag is another source.
+ALTER TABLE repo_source ADD COLUMN IF NOT EXISTS ref TEXT;
+ALTER TABLE repo_source ADD COLUMN IF NOT EXISTS access_token TEXT;
+ALTER TABLE repo_source DROP CONSTRAINT IF EXISTS repo_source_location_key;
+CREATE UNIQUE INDEX IF NOT EXISTS repo_source_location_ref ON repo_source (location, COALESCE(ref, ''));

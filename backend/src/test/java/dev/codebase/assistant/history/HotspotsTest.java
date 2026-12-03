@@ -19,6 +19,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 class HotspotsTest {
 
@@ -135,7 +136,7 @@ class HotspotsTest {
 			repo.git().tag().setName("v1").call();
 			repo.checkout("main");
 
-			GitRepositories git = new GitRepositories(cache.toString());
+			GitRepositories git = new GitRepositories(mock(dev.codebase.assistant.source.SourceRepository.class), cache.toString());
 			RepoSource source = source(dir.toString());
 			try (Repository repository = git.open(source)) {
 				assertThat(GitRepositories.branches(repository)).containsExactly("main", "feature");
@@ -158,25 +159,25 @@ class HotspotsTest {
 			repo.branch("feature").write("a.txt", "b").commit("Second", "Ada");
 			repo.checkout("main");
 
-			GitRepositories git = new GitRepositories(cache.toString());
+			GitRepositories git = new GitRepositories(mock(dev.codebase.assistant.source.SourceRepository.class), cache.toString());
 			String uri = dir.toUri().toString();
-			try (Repository mirror = git.mirror(1, uri)) {
+			try (Repository mirror = git.mirror(1, uri, null)) {
 				assertThat(mirror.isBare()).isTrue();
 				assertThat(GitRepositories.branches(mirror)).containsExactly("main", "feature");
 			}
 			// Opened again from the cache; a fetch within the interval is skipped, so the new commit shows later
 			RevCommit third = repo.write("a.txt", "c").commit("Third", "Ada");
-			try (Repository mirror = git.mirror(1, uri)) {
+			try (Repository mirror = git.mirror(1, uri, null)) {
 				assertThat(mirror.resolve("main")).isNotEqualTo(third.getId());
 			}
-			try (Repository mirror = git.mirror(2, uri)) {
+			try (Repository mirror = git.mirror(2, uri, null)) {
 				assertThat(mirror.resolve("main")).isEqualTo(third.getId());
 			}
 		}
 	}
 
 	private static RepoSource source(String location) {
-		return new RepoSource(7, "shop", location, SourceStatus.READY, 0, 0, null, null, null, null, 0, null, null);
+		return new RepoSource(7, "shop", location, SourceStatus.READY, 0, 0, null, null, null, null, 0, null, null, null, false);
 	}
 
 }

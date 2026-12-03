@@ -57,7 +57,7 @@ class IngestionServiceTest {
 		Files.writeString(folder.resolve("README.md"), "# Shop\nSells things.\n");
 		// The previous run: 3 files, 12 chunks of commit "old"
 		RepoSource previous = new RepoSource(ID, "shop", folder.toString(), SourceStatus.INDEXING, 3, 12, null, null,
-				null, "old", 0, null, "run-0");
+				null, "old", 0, null, "run-0", null, false);
 		when(sources.findById(ID)).thenReturn(Optional.of(previous));
 		ingestion = new IngestionService(sources, new RepoLoader(), new ChunkingService(), vectorStore, chunks,
 				mock(GraphRepository.class), mock(CallRepository.class), mock(OverviewRepository.class), 100, 100_000, "nomic-embed-text");

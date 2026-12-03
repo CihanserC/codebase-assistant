@@ -24,6 +24,7 @@ import dev.codebase.assistant.calls.CallTrees.MethodRef;
 import dev.codebase.assistant.chat.ChatService.SourceRef;
 import dev.codebase.assistant.graph.GraphRepository;
 import dev.codebase.assistant.ingestion.IngestionService;
+import dev.codebase.assistant.ingestion.RepoLoader;
 import dev.codebase.assistant.overview.EndpointChains;
 import dev.codebase.assistant.overview.OverviewController.OverviewView;
 import dev.codebase.assistant.source.RepoSource;
@@ -556,6 +557,71 @@ class IndexingIT {
 	}
 
 	@Test
+	void theSameRepositoryOnAnotherBranchOrTagIsAnotherSource(@TempDir Path remote) throws Exception {
+		try (GitFixture git = GitFixture.init(remote)) {
+			git.write("README.md", "# Notes\n\nThe mainline notes about invoices.").commit("Main", "Ada");
+			git.git().tag().setName("v1").call();
+			git.branch("feature").write("README.md", "# Notes\n\nThe feature notes about refunds.").commit("Feature", "Bob");
+			git.checkout("main");
+		}
+		String url = remote.toUri().toString().replaceFirst("^file:/([^/])", "file:///$1");
+
+		var refs = http.post().uri("/api/sources/remote-refs").body(Map.of("location", url)).retrieve()
+			.body(RepoLoader.RemoteRefs.class);
+		assertThat(refs.defaultBranch()).isEqualTo("main");
+		assertThat(refs.branches()).containsExactly("main", "feature");
+		assertThat(refs.tags()).containsExactly("v1");
+
+		RepoSource main = indexedUrl(Map.of("location", url));
+		RepoSource feature = indexedUrl(Map.of("location", url, "ref", "feature"));
+		RepoSource tag = indexedUrl(Map.of("location", url, "ref", "v1"));
+
+		assertThat(List.of(main.id(), feature.id(), tag.id())).doesNotHaveDuplicates();
+		assertThat(feature.name()).endsWith("@feature");
+		assertThat(feature.ref()).isEqualTo("feature");
+		assertThat(main.ref()).isNull();
+		assertThat(chunkTexts(main.id())).anyMatch(text -> text.contains("invoices"));
+		assertThat(chunkTexts(feature.id())).anyMatch(text -> text.contains("refunds")).noneMatch(text -> text.contains("invoices"));
+		assertThat(chunkTexts(tag.id())).anyMatch(text -> text.contains("invoices"));
+		assertThat(feature.commitSha()).isNotEqualTo(main.commitSha());
+		// Adding it again is the same source, not a fourth one
+		assertThat(indexedUrl(Map.of("location", url, "ref", "feature")).id()).isEqualTo(feature.id());
+		assertThat(http.get().uri("/api/sources").retrieve().body(RepoSource[].class))
+			.filteredOn(source -> source.location().equals(url)).hasSize(3);
+
+		// The history of a source on a branch is that branch's
+		HotspotView hotspots = http.post().uri("/api/sources/{id}/hotspots", feature.id()).retrieve().body(HotspotView.class);
+		assertThat(hotspots.report().branch()).isEqualTo("feature");
+		assertThat(hotspots.report().commits()).isEqualTo(2);
+		Refs changes = http.get().uri("/api/sources/{id}/changes/refs", feature.id()).retrieve().body(Refs.class);
+		assertThat(changes.defaultBranch()).isEqualTo("feature");
+
+		// A branch that does not exist fails the source with a message to act on
+		RepoSource missing = indexedUrl(Map.of("location", url, "ref", "nope"));
+		assertThat(missing.status()).isEqualTo(SourceStatus.FAILED);
+		assertThat(missing.error()).contains("no branch or tag named \"nope\"");
+	}
+
+	@Test
+	void anAccessTokenIsStoredAndNeverReturned(@TempDir Path folder) throws Exception {
+		long id = sources.insert("private", "https://github.com/acme/private.git", null, "ghp_secret123");
+
+		String json = http.get().uri("/api/sources").retrieve().body(String.class);
+		assertThat(json).contains("\"hasToken\":true").doesNotContain("ghp_secret123").doesNotContain("accessToken");
+		assertThat(sources.accessToken(id)).isEqualTo("ghp_secret123");
+		assertThat(sources.findById(id).orElseThrow().hasToken()).isTrue();
+
+		// A token needs an https address; a folder takes neither a token nor a branch
+		var http1 = http.post().uri("/api/sources")
+			.body(Map.of("location", "http://git.local/acme/private.git", "accessToken", "t")).retrieve().toBodilessEntity();
+		var local = http.post().uri("/api/sources")
+			.body(Map.of("location", folder.toString(), "ref", "main")).retrieve().toBodilessEntity();
+		assertThat(http1.getStatusCode().value()).isEqualTo(400);
+		assertThat(local.getStatusCode().value()).isEqualTo(400);
+		sources.delete(id);
+	}
+
+	@Test
 	void deletingASourceRemovesItsChunksGraphAndOverview(@TempDir Path repo) throws Exception {
 		writeSpringProject(repo);
 		RepoSource source = indexed(repo);
@@ -574,6 +640,18 @@ class IndexingIT {
 	}
 
 	// --- helpers ---
+
+	private RepoSource indexedUrl(Map<String, String> request) throws InterruptedException {
+		RepoSource accepted = http.post().uri("/api/sources").body(request).retrieve().body(RepoSource.class);
+		return awaitDone(accepted.id());
+	}
+
+	private List<String> chunkTexts(long sourceId) {
+		return jdbc.sql("SELECT content FROM vector_store WHERE metadata->>'sourceId' = ?")
+			.param(String.valueOf(sourceId))
+			.query(String.class)
+			.list();
+	}
 
 	private static String call(McpSyncClient client, String tool, Map<String, Object> arguments) {
 		var result = client.callTool(new McpSchema.CallToolRequest(tool, arguments));

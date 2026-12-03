@@ -3,7 +3,7 @@ import { api, providerName, type ModelInfo, type RepoSource } from '../api'
 import { timeAgo } from '../format'
 import { bulletLetter } from '../graphModel'
 import { InkBullet, LineStrip } from './Bullet'
-import { LayersIcon, MoonIcon, RefreshIcon, SunIcon, TrashIcon } from './icons'
+import { LayersIcon, LockIcon, MoonIcon, RefreshIcon, SunIcon, TrashIcon } from './icons'
 
 interface Props {
   sources: RepoSource[]
@@ -17,8 +17,14 @@ interface Props {
 
 export function SourcesPanel({ sources, selectedId, onSelect, onChanged, model, theme, onToggleTheme }: Props) {
   const [location, setLocation] = useState('')
+  const [ref, setRef] = useState('')
+  const [token, setToken] = useState('')
+  const [options, setOptions] = useState(false)
+  const [refs, setRefs] = useState<{ location: string; branches: string[]; tags: string[]; defaultBranch: string | null } | null>(null)
+  const [looking, setLooking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const isUrl = /^(https?:\/\/|git@|file:\/\/)/.test(location.trim())
 
   async function run(action: () => Promise<unknown>) {
     setError(null)
@@ -37,10 +43,29 @@ export function SourcesPanel({ sources, selectedId, onSelect, onChanged, model, 
     event.preventDefault()
     if (!location.trim()) return
     run(async () => {
-      const source = await api.addSource(location.trim())
+      const source = await api.addSource(location.trim(), isUrl ? ref.trim() : undefined, isUrl ? token.trim() : undefined)
       setLocation('')
+      setRef('')
+      setToken('')
+      setRefs(null)
+      setOptions(false)
       onSelect(source.id)
     })
+  }
+
+  /** The branches and tags of the repository, to choose one instead of typing it */
+  async function lookUp() {
+    setError(null)
+    setLooking(true)
+    try {
+      const found = await api.remoteRefs(location.trim(), token.trim())
+      setRefs({ location: location.trim(), ...found })
+    } catch (e) {
+      setRefs(null)
+      setError((e as Error).message)
+    } finally {
+      setLooking(false)
+    }
   }
 
   const totalChunks = sources.reduce((sum, s) => sum + s.chunkCount, 0)
@@ -61,6 +86,55 @@ export function SourcesPanel({ sources, selectedId, onSelect, onChanged, model, 
             Index
           </button>
         </div>
+        {isUrl && (
+          <button type="button" className="link-button add-options" aria-expanded={options} onClick={() => setOptions((o) => !o)}>
+            {options ? 'Hide' : 'Branch, tag or private repository'}
+          </button>
+        )}
+        {isUrl && options && (
+          <div className="add-options-body">
+            <label htmlFor="ref">Branch or tag</label>
+            <div className="add-row">
+              <input
+                id="ref"
+                spellCheck={false}
+                list="remote-refs"
+                value={ref}
+                onChange={(e) => setRef(e.target.value)}
+                placeholder="default branch"
+              />
+              <button type="button" onClick={lookUp} disabled={looking || !location.trim()} title="List the branches and tags">
+                {looking ? '…' : 'Choose'}
+              </button>
+            </div>
+            <datalist id="remote-refs">
+              {refs?.location === location.trim() &&
+                [...refs.branches, ...refs.tags].map((name) => <option key={name} value={name} />)}
+            </datalist>
+            {refs?.location === location.trim() && (
+              <p className="muted-note">
+                {refs.branches.length} branch{refs.branches.length === 1 ? '' : 'es'}, {refs.tags.length} tag
+                {refs.tags.length === 1 ? '' : 's'}
+                {refs.defaultBranch ? `; default: ${refs.defaultBranch}` : ''}. Type to filter the list.
+              </p>
+            )}
+            <label htmlFor="token">Access token (private repository)</label>
+            <input
+              id="token"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="only for a private repository"
+            />
+            <p className="muted-note">
+              A token with read access to the repository's contents (a GitHub fine-grained token, or a GitLab token with
+              read_repository). Needs an https:// address. It is stored in your local database, used only to clone and
+              fetch, and never shown again.
+            </p>
+          </div>
+        )}
         {error && <p className="error">{error}</p>}
       </form>
 
@@ -140,7 +214,14 @@ function SourceCard({ source, selected, disabled, onSelect, onReindex, onRemove 
     <div className={`source-item status-${source.status.toLowerCase()} ${selected ? 'selected' : ''}`}>
       <button className="source-select" onClick={onSelect} title={source.location} aria-pressed={selected}>
         <InkBullet title={source.status.toLowerCase()}>{bulletLetter(source.name)}</InkBullet>
-        <span className="source-name">{source.name}</span>
+        <span className="source-name">
+          {source.name}
+          {source.hasToken && (
+            <span className="private-mark" title="Private repository: an access token is stored">
+              <LockIcon />
+            </span>
+          )}
+        </span>
         <span className="source-meta">
           {working
             ? `Indexing… ${source.fileCount} files · ${source.chunkCount} chunks`

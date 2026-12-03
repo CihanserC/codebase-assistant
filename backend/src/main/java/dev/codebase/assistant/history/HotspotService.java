@@ -77,7 +77,7 @@ public class HotspotService {
 			for (Method method : CodeModel.of(changedCode).calls().methods()) {
 				methods.computeIfAbsent(method.path(), key -> new ArrayList<>()).add(method);
 			}
-			Report report = new Report(repository.getBranch(), head.getName(), months, churn.commits(),
+			Report report = new Report(source.ref() != null ? source.ref() : repository.getBranch(), head.getName(), months, churn.commits(),
 					churn.truncated(), churn.from(), churn.to(), churn.authors(), churn.files().size(),
 					Hotspots.rank(churn.files(), files, methods));
 			save(source.id(), report);

@@ -1,6 +1,7 @@
 package dev.codebase.assistant.history;
 
 import dev.codebase.assistant.history.GitRepositories.NoHistoryException;
+import dev.codebase.assistant.ingestion.RepoLoader;
 import dev.codebase.assistant.history.GitRepositories.UnknownRefException;
 import org.eclipse.jgit.api.errors.GitAPIException;
 
@@ -22,6 +23,12 @@ public class GitErrors {
 	@ExceptionHandler(UnknownRefException.class)
 	ProblemDetail unknownRef(UnknownRefException ex) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+	}
+
+	/** A private repository without a (working) token, or a branch that does not exist. */
+	@ExceptionHandler(RepoLoader.RepoAccessException.class)
+	ProblemDetail noAccess(RepoLoader.RepoAccessException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
 	}
 
 	/** Cloning or fetching failed: the host is unreachable or refuses. */

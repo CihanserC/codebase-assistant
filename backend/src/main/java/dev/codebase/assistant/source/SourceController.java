@@ -4,8 +4,12 @@ import java.util.List;
 
 import dev.codebase.assistant.history.GitRepositories;
 import dev.codebase.assistant.ingestion.IngestionService;
+import dev.codebase.assistant.ingestion.RepoLoader;
+import dev.codebase.assistant.ingestion.RepoLoader.RemoteRefs;
+import org.eclipse.jgit.api.errors.GitAPIException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,7 +26,29 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/sources")
 public class SourceController {
 
-	public record AddSourceRequest(@NotBlank String location) {
+	/**
+	 * @param ref a branch or tag of a Git URL to index; leave out for its default branch
+	 * @param accessToken a token with read access, for a private https repository (stored, never returned)
+	 */
+	public record AddSourceRequest(@NotBlank String location, @Size(max = 200) String ref,
+			@Size(max = 500) String accessToken) {
+
+		/** Keeps the token out of logs. */
+		@Override
+		public String toString() {
+			return "AddSourceRequest[location=" + location + ", ref=" + ref + "]";
+		}
+
+	}
+
+	/** For listing the branches and tags of a remote repository before it is added. */
+	public record RemoteRefsRequest(@NotBlank String location, @Size(max = 500) String accessToken) {
+
+		@Override
+		public String toString() {
+			return "RemoteRefsRequest[location=" + location + "]";
+		}
+
 	}
 
 	private final SourceRepository sources;
@@ -31,10 +57,14 @@ public class SourceController {
 
 	private final GitRepositories git;
 
-	public SourceController(SourceRepository sources, IngestionService ingestion, GitRepositories git) {
+	private final RepoLoader loader;
+
+	public SourceController(SourceRepository sources, IngestionService ingestion, GitRepositories git,
+			RepoLoader loader) {
 		this.sources = sources;
 		this.ingestion = ingestion;
 		this.git = git;
+		this.loader = loader;
 	}
 
 	@GetMapping
@@ -47,10 +77,41 @@ public class SourceController {
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	public RepoSource add(@Valid @RequestBody AddSourceRequest request) {
 		String location = request.location().trim();
-		long id = sources.findByLocation(location)
-			.map(RepoSource::id)
-			.orElseGet(() -> sources.insert(nameOf(location), location));
+		String ref = blankToNull(request.ref());
+		String token = blankToNull(request.accessToken());
+		if (!RepoLoader.isGitUrl(location) && (ref != null || token != null)) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+					"A branch, tag or access token can only be given for a Git URL");
+		}
+		if (token != null && !location.startsWith("https://")) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+					"An access token works with an https:// address only (an ssh address uses its own keys)");
+		}
+		if (token != null && token.matches(".*\s.*")) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The access token contains a space or a line break");
+		}
+		long id = sources.findByLocation(location, ref).map(existing -> {
+			if (token != null) {
+				sources.updateAccessToken(existing.id(), token);
+			}
+			return existing.id();
+		}).orElseGet(() -> sources.insert(nameOf(location) + (ref == null ? "" : "@" + ref), location, ref, token));
 		return startIndexing(id);
+	}
+
+	/** The branches and tags of a remote repository, so one can be chosen; 400 with the reason when it cannot be read. */
+	@PostMapping("/remote-refs")
+	public RemoteRefs remoteRefs(@Valid @RequestBody RemoteRefsRequest request) throws GitAPIException {
+		try {
+			return loader.remoteRefs(request.location().trim(), blankToNull(request.accessToken()));
+		}
+		catch (IllegalArgumentException ex) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage());
+		}
+	}
+
+	private static String blankToNull(String text) {
+		return text == null || text.isBlank() ? null : text.strip();
 	}
 
 	@PostMapping("/{id}/reindex")

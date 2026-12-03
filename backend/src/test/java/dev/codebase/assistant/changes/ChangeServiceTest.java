@@ -167,7 +167,7 @@ class ChangeServiceTest {
 
 			ChangeService changes = service(cache);
 			RepoSource source = new RepoSource(3, "shop", dir.toString(), SourceStatus.READY, 0, 0, null, null, null,
-					null, 0, null, null);
+					null, 0, null, null, null, false);
 
 			assertThat(changes.refs(source).branches()).containsExactly("main", "feature/validation");
 
@@ -248,7 +248,7 @@ class ChangeServiceTest {
 		when(rules.find(anyLong())).thenReturn(Optional.empty());
 		HotspotService hotspots = mock(HotspotService.class);
 		when(hotspots.find(anyLong())).thenReturn(Optional.empty());
-		return new ChangeService(new GitRepositories(cache.toString()), rules, hotspots, 1000, 300_000);
+		return new ChangeService(new GitRepositories(mock(dev.codebase.assistant.source.SourceRepository.class), cache.toString()), rules, hotspots, 1000, 300_000);
 	}
 
 }

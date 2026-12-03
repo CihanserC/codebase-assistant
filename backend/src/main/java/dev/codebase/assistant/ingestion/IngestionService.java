@@ -135,7 +135,7 @@ public class IngestionService {
 		String run = UUID.randomUUID().toString();
 		String previousRun = source.indexRun();
 		long started = System.currentTimeMillis();
-		try (Workspace workspace = loader.open(source.location())) {
+		try (Workspace workspace = loader.open(source.location(), source.ref(), sources.accessToken(source.id()))) {
 			FileList list = loader.listFiles(workspace.root(), maxFiles, maxFileBytes);
 			List<Path> files = list.files();
 			sources.markStarted(sourceId, workspace.commitSha(), files.size(), list.skipped());
@@ -220,7 +220,7 @@ public class IngestionService {
 	 */
 	public GraphSummary rebuildGraph(long sourceId) throws IOException, GitAPIException {
 		RepoSource source = sources.findById(sourceId).orElseThrow();
-		try (Workspace workspace = loader.open(source.location())) {
+		try (Workspace workspace = loader.open(source.location(), source.ref(), sources.accessToken(source.id()))) {
 			List<Path> files = loader.listFiles(workspace.root(), maxFiles, maxFileBytes).files();
 			Graph graph = buildGraph(sourceId, workspace.root(), files);
 			buildOverview(sourceId, workspace.root(), files);
