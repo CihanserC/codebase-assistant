@@ -35,7 +35,44 @@ public class GraphBuilder {
 	private Map<String, String> suffixes = Map.of();
 
 	public void add(List<TypeInfo> fileTypes) {
-		fileTypes.forEach(type -> types.putIfAbsent(type.fqn(), type));
+		for (TypeInfo type : fileTypes) {
+			TypeInfo existing = types.get(type.fqn());
+			if (existing == null) {
+				types.put(type.fqn(), type);
+			}
+			else if (isPackageModule(existing) && isPackageModule(type) && !existing.path().equals(type.path())) {
+				// The functions of a Go or Swift package are spread over its files
+				types.put(type.fqn(), merge(existing, type));
+			}
+		}
+	}
+
+	/** The module node of a package whose files share their functions (Go, Swift): one node for all the files. */
+	private static boolean isPackageModule(TypeInfo type) {
+		return "module".equals(type.kind()) && (type.path().endsWith(".go") || type.path().endsWith(".swift"));
+	}
+
+	private static TypeInfo merge(TypeInfo first, TypeInfo other) {
+		Map<String, Integer> uses = new LinkedHashMap<>(first.uses());
+		other.uses().forEach((name, count) -> uses.merge(name, count, Integer::sum));
+		Map<String, String> single = new LinkedHashMap<>(other.imports().single());
+		single.putAll(first.imports().single());
+		List<String> wildcards = new ArrayList<>(first.imports().wildcards());
+		other.imports().wildcards().stream().filter(w -> !wildcards.contains(w)).forEach(wildcards::add);
+		return new TypeInfo(first.fqn(), first.name(), first.packageName(), first.kind(), first.path(),
+				first.startLine(), first.endLine(), first.methodCount() + other.methodCount(), first.extendsNames(),
+				first.implementsNames(), uses, first.enclosingFqns(),
+				new JavaGraphExtractor.Imports(single, wildcards));
+	}
+
+	/** Every type of the repository. */
+	java.util.Collection<TypeInfo> all() {
+		return types.values();
+	}
+
+	/** A type of the repository by its fully qualified name; null for anything else. */
+	TypeInfo type(String fqn) {
+		return types.get(fqn);
 	}
 
 	/** Folders that only hold tests, in the common layouts of the supported languages. */
@@ -46,7 +83,7 @@ public class GraphBuilder {
 			"(?:test_.*|.*_test|.*\\.(?:test|spec)|.*[a-z0-9](?:Test|Tests|Spec))\\.\\w+");
 
 	/** Test sources are hidden from the graph by default: they use everything and would clutter it. */
-	static boolean isTestPath(String path) {
+	public static boolean isTestPath(String path) {
 		String normalized = path.replace('\\', '/');
 		String[] segments = normalized.split("/");
 		for (int i = 0; i < segments.length - 1; i++) {

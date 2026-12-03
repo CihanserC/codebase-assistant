@@ -54,9 +54,14 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      # The agent that investigates with tools: auto (hosted models only), true or false
+      ASSISTANT_AGENT_ENABLED: ${ASSISTANT_AGENT_ENABLED:-auto}
+      # Git histories (hotspots, comparing branches) are kept between restarts
+      ASSISTANT_GIT_CACHE_DIR: /home/app/git-cache
     volumes:
       # Local folders to index: put them in ./repos and add "/repos/<folder>" in the UI
       - ${REPOS_DIR:-./repos}:/repos:ro
+      - gitcache:/home/app/git-cache
     ports:
       - "127.0.0.1:8080:8080"
 
@@ -68,6 +73,47 @@ services:
     ports:
       - "127.0.0.1:3000:80"
 
+  # Metrics and a dashboard, only with: docker compose --profile monitoring up -d
+  #   Grafana http://localhost:3001 (opens on the dashboard), Prometheus http://localhost:9090
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: assistant-prometheus
+    profiles: ["monitoring"]
+    depends_on:
+      - backend
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    container_name: assistant-grafana
+    profiles: ["monitoring"]
+    depends_on:
+      - prometheus
+    environment:
+      # A single-user tool on your machine: the dashboard opens without a login (changes need the admin login)
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/codebase-assistant.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3001:3000"
+
 volumes:
   pgdata:
   ollama:
+  gitcache:
+  prometheus:
+  grafana:

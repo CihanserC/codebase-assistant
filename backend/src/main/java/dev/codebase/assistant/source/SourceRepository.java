@@ -15,23 +15,42 @@ public class SourceRepository {
 		this.jdbc = jdbc;
 	}
 
+	/** Every column but the access token, which only {@link #accessToken} reads. */
+	private static final String COLUMNS = "id, name, location, status, file_count, chunk_count, error, created_at, "
+			+ "indexed_at, commit_sha, skipped_files, graph_built_at, index_run, ref, (access_token IS NOT NULL) AS has_token";
+
 	public List<RepoSource> findAll() {
-		return jdbc.sql("SELECT * FROM repo_source ORDER BY created_at DESC").query(RepoSource.class).list();
+		return jdbc.sql("SELECT " + COLUMNS + " FROM repo_source ORDER BY created_at DESC").query(RepoSource.class).list();
 	}
 
 	public Optional<RepoSource> findById(long id) {
-		return jdbc.sql("SELECT * FROM repo_source WHERE id = ?").param(id).query(RepoSource.class).optional();
+		return jdbc.sql("SELECT " + COLUMNS + " FROM repo_source WHERE id = ?").param(id).query(RepoSource.class).optional();
 	}
 
-	public Optional<RepoSource> findByLocation(String location) {
-		return jdbc.sql("SELECT * FROM repo_source WHERE location = ?").param(location).query(RepoSource.class).optional();
+	/** The source of this location on this branch or tag (null: the default branch). */
+	public Optional<RepoSource> findByLocation(String location, String ref) {
+		return jdbc.sql("SELECT " + COLUMNS + " FROM repo_source WHERE location = ? AND COALESCE(ref, '') = ?")
+			.params(location, ref == null ? "" : ref)
+			.query(RepoSource.class)
+			.optional();
 	}
 
-	public long insert(String name, String location) {
-		return jdbc.sql("INSERT INTO repo_source (name, location, status) VALUES (?, ?, ?) RETURNING id")
-			.params(name, location, SourceStatus.PENDING.name())
+	public long insert(String name, String location, String ref, String accessToken) {
+		return jdbc.sql("INSERT INTO repo_source (name, location, status, ref, access_token) VALUES (?, ?, ?, ?, ?) "
+				+ "RETURNING id")
+			.params(name, location, SourceStatus.PENDING.name(), ref, accessToken)
 			.query(Long.class)
 			.single();
+	}
+
+	/** The token of a private repository; null when there is none. Kept apart from {@link RepoSource}. */
+	public String accessToken(long id) {
+		return jdbc.sql("SELECT access_token FROM repo_source WHERE id = ?").param(id).query(String.class).optional()
+			.orElse(null);
+	}
+
+	public void updateAccessToken(long id, String accessToken) {
+		jdbc.sql("UPDATE repo_source SET access_token = ? WHERE id = ?").params(accessToken, id).update();
 	}
 
 	/**

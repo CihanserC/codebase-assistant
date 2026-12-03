@@ -22,9 +22,10 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      # The unit tests mock the database and the model, so no Postgres or Ollama is needed here
+      # Unit tests mock the database and the model; the integration tests (*IT) start PostgreSQL with pgvector
+      # through Testcontainers on the runner's Docker and use a fake embedding model, so no Ollama is needed
       - run: chmod +x mvnw
-      - run: ./mvnw -B test
+      - run: ./mvnw -B verify
 
   frontend:
     name: Frontend (lint + build)

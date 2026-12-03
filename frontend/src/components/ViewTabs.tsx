@@ -1,22 +1,38 @@
-import { ChatIcon, GraphIcon } from './icons'
+import type { ReactNode } from 'react'
+import { VIEWS, type View } from '../views'
+import { BranchIcon, ChatIcon, GraphIcon, OverviewIcon, TourIcon } from './icons'
 
-export type View = 'chat' | 'graph'
+
+const TABS: Record<View, { label: string; icon: ReactNode }> = {
+  chat: { label: 'Chat', icon: <ChatIcon /> },
+  overview: { label: 'Overview', icon: <OverviewIcon /> },
+  tour: { label: 'Tour', icon: <TourIcon /> },
+  graph: { label: 'Graph', icon: <GraphIcon /> },
+  changes: { label: 'Changes', icon: <BranchIcon /> },
+}
 
 interface Props {
   view: View
   onChange: (view: View) => void
 }
 
-/** Switches the main area between the chat and the code graph. */
+/** Switches the main area between the chat, the overview, the tour, the code graph and the changes of a branch. */
 export function ViewTabs({ view, onChange }: Props) {
   return (
     <div className="view-tabs" role="tablist" aria-label="View">
-      <button role="tab" aria-selected={view === 'chat'} className={view === 'chat' ? 'active' : ''} onClick={() => onChange('chat')}>
-        <ChatIcon /> Chat
-      </button>
-      <button role="tab" aria-selected={view === 'graph'} className={view === 'graph' ? 'active' : ''} onClick={() => onChange('graph')}>
-        <GraphIcon /> Graph
-      </button>
+      {VIEWS.map((name) => (
+        <button
+          key={name}
+          role="tab"
+          aria-selected={view === name}
+          aria-label={TABS[name].label}
+          title={TABS[name].label}
+          className={view === name ? 'active' : ''}
+          onClick={() => onChange(name)}
+        >
+          {TABS[name].icon} <span className="tab-label">{TABS[name].label}</span>
+        </button>
+      ))}
     </div>
   )
 }

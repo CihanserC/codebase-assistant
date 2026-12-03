@@ -151,7 +151,9 @@ function SourceItem({
   const repo = repos.find((r) => (source.sourceId != null ? r.id === source.sourceId : r.name === source.sourceName))
   // The folder category of the file, with the colour it has in the graph
   const line = useLineMap(repo)?.lineOf(source.path) ?? null
-  const url = repo && fileUrl(repo.location, source.path, source.startLine, source.endLine, repo.commitSha)
+  // The repository overview is not a file, so it has no link
+  const url =
+    repo && !source.path.startsWith('(') && fileUrl(repo.location, source.path, source.startLine, source.endLine, repo.commitSha)
   const fileName = source.path.split('/').pop()
   const folder = source.path.slice(0, source.path.length - (fileName?.length ?? 0))
   const snippetLines = source.snippet.split('\n')
@@ -176,6 +178,12 @@ function SourceItem({
           <span className="score">
             <span className="match-badge" title="Added through the code graph: a type the found code uses or extends">
               related
+            </span>
+          </span>
+        ) : source.match === 'agent' && source.score === null ? (
+          <span className="score">
+            <span className="match-badge" title="Lines the agent read from the file">
+              read
             </span>
           </span>
         ) : source.score === null ? (

@@ -5,10 +5,14 @@ import type { GraphFocus } from './components/GraphPanel'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { CloseIcon, LayersIcon, LogoMark } from './components/icons'
 import { SourcesPanel } from './components/SourcesPanel'
-import { ViewTabs, type View } from './components/ViewTabs'
+import { ViewTabs } from './components/ViewTabs'
+import { VIEWS, type View } from './views'
 
 // Cytoscape is large, so the graph is only downloaded when the tab is opened
 const GraphPanel = lazy(() => import('./components/GraphPanel'))
+const OverviewPanel = lazy(() => import('./components/OverviewPanel'))
+const TourPanel = lazy(() => import('./components/TourPanel'))
+const ChangesPanel = lazy(() => import('./components/ChangesPanel'))
 
 type Theme = 'light' | 'dark'
 
@@ -37,7 +41,8 @@ function initialTheme(): Theme {
 
 function initialView(): View {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'graph' ? 'graph' : 'chat'
+    const saved = localStorage.getItem(VIEW_KEY)
+    return VIEWS.includes(saved as View) ? (saved as View) : 'chat'
   } catch {
     return 'chat'
   }
@@ -179,6 +184,46 @@ export default function App() {
           onShowInGraph={showInGraph}
           onOpenLine={openLine}
         />
+        {view === 'overview' && (
+          <ErrorBoundary
+            key={`overview-${selectedId ?? 'none'}`}
+            fallback={(error, retry) => (
+              <main className="overview">
+                <div className="graph-empty" role="alert">
+                  <h2>The overview ran into a problem</h2>
+                  <p>{error.message}</p>
+                  <button className="ghost-button" onClick={retry}>
+                    Try again
+                  </button>
+                </div>
+              </main>
+            )}
+          >
+            <Suspense fallback={<main className="overview" aria-busy="true" />}>
+              <OverviewPanel source={selected} theme={theme} onAsk={askFromGraph} onSourcesChanged={refresh} />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+        {view === 'tour' && (
+          <ErrorBoundary
+            key={`tour-${selectedId ?? 'none'}`}
+            fallback={(error, retry) => <PanelError title="The tour ran into a problem" error={error} retry={retry} />}
+          >
+            <Suspense fallback={<main className="overview" aria-busy="true" />}>
+              <TourPanel source={selected} onAsk={askFromGraph} />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+        {view === 'changes' && (
+          <ErrorBoundary
+            key={`changes-${selectedId ?? 'none'}`}
+            fallback={(error, retry) => <PanelError title="The comparison ran into a problem" error={error} retry={retry} />}
+          >
+            <Suspense fallback={<main className="overview" aria-busy="true" />}>
+              <ChangesPanel source={selected} onAsk={askFromGraph} />
+            </Suspense>
+          </ErrorBoundary>
+        )}
         {view === 'graph' && (
           // A new key per repository resets the selection, search and any error
           <ErrorBoundary
@@ -211,5 +256,19 @@ export default function App() {
         )}
       </div>
     </div>
+  )
+}
+
+function PanelError({ title, error, retry }: { title: string; error: Error; retry: () => void }) {
+  return (
+    <main className="overview">
+      <div className="graph-empty" role="alert">
+        <h2>{title}</h2>
+        <p>{error.message}</p>
+        <button className="ghost-button" onClick={retry}>
+          Try again
+        </button>
+      </div>
+    </main>
   )
 }

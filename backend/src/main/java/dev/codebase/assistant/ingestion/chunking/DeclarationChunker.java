@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -78,6 +79,10 @@ public class DeclarationChunker implements Chunker {
 			+ "(?:declare\\s+)?(?:(?:async\\s+)?function\\s*\\*?\\s*|const\\s+|let\\s+|var\\s+|type\\s+)"
 			+ "(?<name>[A-Za-z_$][\\w$]*)");
 
+	/** A top-level arrow function or function expression: "export const useOwners = (id: string) =>". */
+	private static final Pattern SCRIPT_ARROW = Pattern.compile("(?m)^(?:export\\s+)?(?:const|let|var)\\s+"
+			+ "(?<name>[A-Za-z_$][\\w$]*)\\s*(?::[^=\\n]+)?=\\s*(?:async\\s+)?(?:<[^<>()]*>\\s*)?(?:\\(|function\\b)");
+
 	/** A top-level function or property in Kotlin. */
 	private static final Pattern KOTLIN_TOP_LEVEL = Pattern.compile("(?m)^(?:(?:private|internal|public|inline|"
 			+ "suspend|operator|infix|tailrec|actual|expect|const)\\s+)*(?:fun|val|var)\\s+(?:<[^>]*>\\s*)?"
@@ -137,6 +142,76 @@ public class DeclarationChunker implements Chunker {
 		return chunks;
 	}
 
+	/**
+	 * A method or function of a file, for the call graph.
+	 *
+	 * @param typeFqn the type it is declared in; for a top-level function, the file's module (which may have no node
+	 * in the code graph when the file also declares types)
+	 * @param headerLine the line of its name; bodyLine where its body starts
+	 */
+	public record Callable(String typeFqn, String name, boolean topLevel, int headerLine, int bodyLine, int endLine) {
+	}
+
+	/**
+	 * The methods of every type of the file (each in its innermost type) and its top-level functions, found the same
+	 * way as for chunks. Empty for a language this chunker does not read.
+	 *
+	 * @param types the file's types from the code graph's reader
+	 */
+	public static List<Callable> callables(String path, String content, List<TypeInfo> types) {
+		Language language = Language.of(path);
+		if (language == null || types.isEmpty()) {
+			return List.of();
+		}
+		String code = Code.blankNoise(content, language == Language.PYTHON ? Code.Style.PYTHON : Code.Style.C_LIKE);
+		Source source = new Source(path, language, lines(content), lines(code), code, Code.lineStarts(code));
+		List<TypeInfo> declared = types.stream().filter(type -> !"module".equals(type.kind())).toList();
+		Map<Integer, Callable> byHeader = new java.util.TreeMap<>();
+		boolean[] covered = new boolean[source.lines.length + 2];
+		for (TypeInfo type : declared) {
+			mark(covered, type.startLine(), Math.min(type.endLine(), source.lines.length));
+			List<Member> members = new ArrayList<>(
+					source.members(type.startLine(), Math.min(type.endLine(), source.lines.length)));
+			// Interface and abstract methods have no body, but calls go to them
+			members.addAll(source.bodiless(type.startLine(), Math.min(type.endLine(), source.lines.length), members));
+			for (Member member : members) {
+				int header = source.headerLine(member);
+				// The innermost type holding the method: an outer type's search also finds its nested types' methods
+				TypeInfo owner = declared.stream()
+					.filter(other -> other.startLine() < header && other.endLine() >= member.endLine())
+					.min(Comparator.comparingInt(other -> other.endLine() - other.startLine()))
+					.orElse(type);
+				byHeader.put(header, new Callable(owner.fqn(), member.name(), false, header, member.bodyLine(),
+						member.endLine()));
+			}
+		}
+		String module = types.stream()
+			.filter(type -> "module".equals(type.kind()))
+			.map(TypeInfo::fqn)
+			.findFirst()
+			.orElseGet(() -> declared.get(0).enclosingFqns().isEmpty() ? null
+					: declared.get(0).enclosingFqns().get(declared.get(0).enclosingFqns().size() - 1));
+		if (module != null && language != Language.CSHARP) {
+			for (Member function : source.topLevel(covered)) {
+				int header = source.headerLine(function);
+				byHeader.putIfAbsent(header, new Callable(module, function.name(), true, header, function.bodyLine(),
+						function.endLine()));
+			}
+			if (language == Language.TYPESCRIPT || language == Language.JAVASCRIPT) {
+				// Arrow functions on one line, which chunks leave with the small lines: they are functions all the same
+				Matcher arrow = SCRIPT_ARROW.matcher(code);
+				while (arrow.find()) {
+					int header = source.lineOf(arrow.start("name"));
+					if (header < covered.length && !covered[header] && !byHeader.containsKey(header)) {
+						int end = source.lineOf(statementEnd(code, arrow.end()));
+						byHeader.put(header, new Callable(module, arrow.group("name"), true, header, header, end));
+					}
+				}
+			}
+		}
+		return List.copyOf(byHeader.values());
+	}
+
 	/** One chunk for a type that fits, else an outline plus one chunk per member. */
 	private static void chunkType(Source source, String name, int start, int end, List<CodeChunk> chunks) {
 		String text = Lines.slice(source.lines, start, end);
@@ -164,6 +239,76 @@ public class DeclarationChunker implements Chunker {
 
 		CodeChunk chunk(String symbol, int start, int end) {
 			return new CodeChunk(path, language.label, symbol, start, end, Lines.slice(lines, start, end));
+		}
+
+		/**
+		 * Method declarations without a body in the lines of a type (interface and abstract methods): a parameter
+		 * list, perhaps a return type, then ";" or the end of the line. Lines inside the given members are skipped.
+		 */
+		List<Member> bodiless(int start, int end, List<Member> withBody) {
+			if (language == Language.PYTHON) {
+				return List.of(); // Python methods always have a body
+			}
+			Pattern pattern = switch (language) {
+				case TYPESCRIPT, JAVASCRIPT -> SCRIPT_MEMBER;
+				case CSHARP -> CSHARP_MEMBER;
+				default -> KOTLIN_FUNCTION;
+			};
+			List<Member> found = new ArrayList<>();
+			Matcher matcher = pattern.matcher(code).region(indexOfLine(Math.min(start + 1, end)), indexOfLine(end + 1));
+			while (matcher.find()) {
+				int line = lineOf(matcher.start("name"));
+				boolean inside = withBody.stream().anyMatch(m -> line >= m.startLine() && line <= m.endLine());
+				if (inside || KEYWORDS.contains(matcher.group("name"))) {
+					continue;
+				}
+				int close = matching(code, matcher.end() - 1, '(', ')');
+				if (close > 0 && !hasBody(close + 1)) {
+					found.add(new Member(matcher.group("name"), line, line, lineOf(close)));
+				}
+			}
+			return found;
+		}
+
+		/** Whether a body ("{", "=", "=>") follows a parameter list, also on the next line (C#'s own-line braces). */
+		private boolean hasBody(int from) {
+			int depth = 0;
+			for (int i = from; i < code.length(); i++) {
+				char c = code.charAt(i);
+				if (c == '<' || c == '(' || c == '[') {
+					depth++;
+				}
+				else if ((c == '>' && (i == 0 || code.charAt(i - 1) != '=')) || c == ')' || c == ']') {
+					depth = Math.max(0, depth - 1);
+				}
+				else if (depth == 0 && (c == '{' || c == '=')) {
+					return true;
+				}
+				else if (depth == 0 && (c == ';' || c == '}')) {
+					return false;
+				}
+				else if (depth == 0 && c == '\n') {
+					int next = i + 1;
+					while (next < code.length() && Character.isWhitespace(code.charAt(next))) {
+						next++;
+					}
+					return next < code.length() && (code.charAt(next) == '{' || code.charAt(next) == '='
+							|| code.charAt(next) == ':');
+				}
+			}
+			return false;
+		}
+
+		/** The line of a member's name: its start line may include the comments and decorators above it. */
+		int headerLine(Member member) {
+			for (int line = member.startLine(); line <= member.bodyLine() && line <= codeLines.length; line++) {
+				if (Pattern.compile("(?<![\\w$#])#?" + Pattern.quote(member.name()) + "\\b")
+					.matcher(codeLines[line - 1])
+					.find()) {
+					return line;
+				}
+			}
+			return member.bodyLine();
 		}
 
 		/** The 1-based line of a character index of {@link #code}. */

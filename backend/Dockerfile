@@ -12,7 +12,7 @@ RUN ./mvnw -B -q -DskipTests package && cp target/assistant-*.jar app.jar
 # Run
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-RUN useradd --system --create-home app
+RUN useradd --system --create-home app && mkdir /home/app/git-cache && chown app /home/app/git-cache
 COPY --from=build /build/app.jar app.jar
 USER app
 EXPOSE 8080

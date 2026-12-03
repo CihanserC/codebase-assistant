@@ -9,11 +9,17 @@ import org.springframework.stereotype.Component;
 @Component
 public class ChunkingService {
 
+	/**
+	 * Part of every file's fingerprint: an unchanged file is not embedded again on a re-index, so raise this whenever
+	 * a change to a chunker or to the embedded text (see IngestionService.toDocument) should reach indexed files.
+	 */
+	public static final String VERSION = "1";
+
 	/** ~700 tokens; nomic-embed-text works best well below its 2048-token context. */
 	static final int MAX_CHARS = 2500;
 
 	private final List<Chunker> chunkers = List.of(new OpenApiChunker(), new JavaChunker(),
-			new DeclarationChunker(), new MarkdownChunker());
+			new DeclarationChunker(), new TreeSitterChunker(), new MarkdownChunker());
 
 	private final Chunker fallback = new PlainTextChunker();
 
@@ -27,6 +33,11 @@ public class ChunkingService {
 			}
 		}
 		return splitLarge(fallback.chunk(path, content));
+	}
+
+	/** The chunk, or its parts when it is too large for the embedding model. */
+	public List<CodeChunk> fit(CodeChunk chunk) {
+		return splitLarge(List.of(chunk));
 	}
 
 	private static List<CodeChunk> splitLarge(List<CodeChunk> chunks) {
