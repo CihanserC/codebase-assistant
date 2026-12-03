@@ -35,6 +35,7 @@ import dev.codebase.assistant.overview.Overview.Endpoint;
 import dev.codebase.assistant.overview.OverviewAnalyzer;
 import dev.codebase.assistant.overview.OverviewRepository;
 import dev.codebase.assistant.source.RepoSource;
+import dev.codebase.assistant.syntax.TreeSitter;
 import dev.codebase.assistant.source.SourceRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -167,7 +168,7 @@ public class IngestionService {
 					continue;
 				}
 				String path = relativePath(workspace.root(), file);
-				String hash = fingerprint(content);
+				String hash = fingerprint(path, content);
 				if (hash.equals(previousHashes.get(path))) {
 					int copied = chunks.copyFile(sourceId, previousRun, path, hash, run);
 					if (copied > 0) {
@@ -262,11 +263,12 @@ public class IngestionService {
 			for (Path file : files) {
 				String path = relativePath(root, file);
 				boolean java = path.endsWith(".java");
-				if (java || textCallExtractor.supports(path)) {
+				if (java || textCallExtractor.supports(path) || TreeSitter.supports(path)) {
 					String content = readText(file);
 					if (content != null) {
 						// The other languages need the file's types, which the graph's reader gives again
 						builder.add(java ? callExtractor.extract(path, content)
+								: TreeSitter.supports(path) ? TreeSitter.read(path, content).calls()
 								: textCallExtractor.extract(path, content, graphExtractors.extract(path, content)));
 					}
 				}
@@ -375,9 +377,15 @@ public class IngestionService {
 	 * The path is not part of it; a renamed file is embedded again, since its path is in the embedded text.
 	 */
 	String fingerprint(String content) {
+		return fingerprint("", content);
+	}
+
+	/** The same, for a file: the languages read with tree-sitter are chunked by their own version. */
+	String fingerprint(String path, String content) {
 		try {
 			MessageDigest sha = MessageDigest.getInstance("SHA-256");
-			sha.update((ChunkingService.VERSION + "\n" + embeddingModel + "\n").getBytes(StandardCharsets.UTF_8));
+			String version = ChunkingService.VERSION + (TreeSitter.supports(path) ? TreeSitter.VERSION : "");
+			sha.update((version + "\n" + embeddingModel + "\n").getBytes(StandardCharsets.UTF_8));
 			return HexFormat.of().formatHex(sha.digest(content.getBytes(StandardCharsets.UTF_8)));
 		}
 		catch (NoSuchAlgorithmException ex) {

@@ -12,7 +12,8 @@ public class GraphExtractors {
 	private static final Logger log = LoggerFactory.getLogger(GraphExtractors.class);
 
 	private final List<GraphExtractor> extractors = List.of(new JavaGraphExtractor(), new ScriptGraphExtractor(),
-			new PythonGraphExtractor(), new KotlinGraphExtractor(), new CSharpGraphExtractor());
+			new PythonGraphExtractor(), new KotlinGraphExtractor(), new CSharpGraphExtractor(),
+			new TreeSitterGraphExtractor());
 
 	public boolean supports(String path) {
 		return extractors.stream().anyMatch(extractor -> extractor.supports(path));

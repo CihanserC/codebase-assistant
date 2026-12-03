@@ -19,7 +19,7 @@ public class ChunkingService {
 	static final int MAX_CHARS = 2500;
 
 	private final List<Chunker> chunkers = List.of(new OpenApiChunker(), new JavaChunker(),
-			new DeclarationChunker(), new MarkdownChunker());
+			new DeclarationChunker(), new TreeSitterChunker(), new MarkdownChunker());
 
 	private final Chunker fallback = new PlainTextChunker();
 

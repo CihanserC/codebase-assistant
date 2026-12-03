@@ -1061,7 +1061,7 @@ function EmptyState({
   } else {
     title = 'No code graph yet'
     text =
-      'The graph covers Java, Kotlin, C#, TypeScript, JavaScript and Python. If this repository has such files, it may have been indexed before the graph supported its language. Rebuilding takes a few seconds and keeps everything else.'
+      'The graph covers Java, Kotlin, C#, TypeScript, JavaScript, Python, Go, Rust, PHP, Ruby and Swift. If this repository has such files, it may have been indexed before the graph supported its language. Rebuilding takes a few seconds and keeps everything else.'
     canRebuild = true
   }
 

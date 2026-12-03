@@ -18,19 +18,19 @@
   <img src="docs/graph.jpg" alt="The code graph of Spring PetClinic: one box per category with the folders inside, and one arrow per pair of boxes" width="49%">
 </p>
 
-Point it at a Git repository or a local folder. It indexes the code (Java, Kotlin, C#, TypeScript, JavaScript, Python and more), Markdown docs and OpenAPI specs into a vector database, builds a dependency graph of the code, and answers questions with a **local LLM** using Retrieval-Augmented Generation (RAG). By default nothing leaves your machine; a hosted model is optional (see below).
+Point it at a Git repository or a local folder. It indexes the code (Java, Kotlin, C#, TypeScript, JavaScript, Python, Go, Rust, PHP, Ruby, Swift and more), Markdown docs and OpenAPI specs into a vector database, builds a dependency graph of the code, and answers questions with a **local LLM** using Retrieval-Augmented Generation (RAG). By default nothing leaves your machine; a hosted model is optional (see below).
 
 ## Features
 
 - **Index any repo:** a Git URL (shallow clone) or a local folder, on its default branch or on a **branch or tag** you choose from a list, and **private repositories** with an access token. The same URL on another branch or tag is its own repository in the list. Indexing runs in the background and the UI shows live progress. A re-index is incremental: a file whose content, chunking and embedding model are unchanged keeps its vectors (they are copied in the database), and the previous index stays searchable until the new one is complete.
-- **Structure-aware chunking:** Java is split by class and method using an AST; Kotlin, C#, TypeScript, JavaScript and Python by type, method and top-level function; Markdown by heading, and OpenAPI specs by endpoint and schema.
+- **Structure-aware chunking:** Java is split by class and method using an AST; Go, Rust, PHP, Ruby and Swift with tree-sitter syntax trees; Kotlin, C#, TypeScript, JavaScript and Python by type, method and top-level function; Markdown by heading, and OpenAPI specs by endpoint and schema.
 - **Hybrid search:** vector similarity plus PostgreSQL full-text search for identifiers such as `processCreationForm` or `owner_id`, merged with Reciprocal Rank Fusion. Each source shows whether it was found by meaning, by name, or both.
 - **Streaming answers:** tokens appear as they are generated over server-sent events, the sources are shown before the first token, and a stop button cancels generation.
 - **Cited answers:** every answer lists its sources with file path, line range, symbol and similarity score. Citations like `[2]` are clickable and open the snippet with line numbers, plus an "Open on GitHub/GitLab" link to the exact lines.
-- **Code graph for six languages:** an interactive map of the types (extends / implements / uses) or of the packages of Java, Kotlin, C#, TypeScript, JavaScript and Python, in a layered folder diagram with categories, nested boxes and one arrow per pair of boxes (or as a force-directed map), with search, dependency direction and depth, dependency-cycle detection, an optional view of test classes, right-drag panning and a lock for rearranging nodes. Files without classes (React components, scripts, function libraries) appear as module nodes. "Show in graph" jumps from a cited source to its type, and "Explain" asks the assistant about the selected node.
+- **Code graph for eleven languages:** an interactive map of the types (extends / implements / uses) or of the packages of Java, Kotlin, C#, TypeScript, JavaScript, Python, Go, Rust, PHP, Ruby and Swift, in a layered folder diagram with categories, nested boxes and one arrow per pair of boxes (or as a force-directed map), with search, dependency direction and depth, dependency-cycle detection, an optional view of test classes, right-drag panning and a lock for rearranging nodes. Files without classes (React components, scripts, function libraries) appear as module nodes. "Show in graph" jumps from a cited source to its type, and "Explain" asks the assistant about the selected node.
 - **Repository overview:** an **Overview** tab that shows what a repository is made of, read from its files while indexing: languages, build files and frameworks, infrastructure from Compose files, entry points, the HTTP endpoints (Spring, JAX-RS, Express, NestJS, FastAPI, Flask, Django, ASP.NET, Gin/Echo), each with its route through the code (controller -> service -> repository -> entity), and the data model (JPA, SQL, Django, SQLAlchemy, Prisma, Entity Framework) as a table and an entity-relationship diagram. Structure metrics from the code graph point at the types most used, most dependent and largest, the coupling of each package and the cycles between packages. The overview is also indexed as one more chunk, so "what does this project use?" can be answered.
 - **Architecture rules:** layers (by type name, package or path) and rules such as `repository must not use controller, service` or `controller may only use service, entity`, written in YAML and edited in the Overview tab. They are checked against the code graph, with every breaking reference and a link to it. Until a repository has its own rules, defaults keep lower layers from depending on higher ones, and ask controllers to go through services only where the repository has services.
-- **Call graph for six languages:** Java from its syntax tree; Kotlin, C#, TypeScript, JavaScript and Python from their text. Find a method and see who calls it, what it calls, and what a change to it reaches: the HTTP endpoints and the tests whose calls lead to it. Calls through an interface count for its implementations, and a method a repository type inherits from a library (Spring Data's `save`) is part of the graph.
+- **Call graph for eleven languages:** Java, Go, Rust, PHP, Ruby and Swift from their syntax trees; Kotlin, C#, TypeScript, JavaScript and Python from their text. Find a method and see who calls it, what it calls, and what a change to it reaches: the HTTP endpoints and the tests whose calls lead to it. Calls through an interface count for its implementations, and a method a repository type inherits from a library (Spring Data's `save`) is part of the graph.
 - **Package summaries:** the chat model summarizes each package from its types, methods and relations, from the deepest packages up so each builds on its subpackages, and then the whole repository. Summaries are stored with a hash of what the model was given, so writing them again only asks about the packages that changed (and those above them).
 - **Hotspots:** files that are both complex and often changed, from the Git history: commits, authors and lines changed per file (following renames, without merge commits), times a complexity count of the code, with the most complex method of each file.
 - **Guided tour and onboarding guide:** a **Tour** tab walks a newcomer through the repository in eight stops: what it is, where it starts, how the code is laid out, the types everything depends on, one request followed through the code, the data model, the tests and the code that changes most. It downloads as a Markdown onboarding guide with links to the files.
@@ -53,7 +53,7 @@ flowchart LR
     subgraph Indexing ["Indexing (async, once per repo)"]
         A[Git URL / folder] --> B[RepoLoader<br/>JGit clone, file filter]
         B --> C[ChunkingService<br/>Java AST · Markdown · OpenAPI]
-        B --> GR[Graph extractors<br/>Java · Kotlin · C# · TS/JS · Python]
+        B --> GR[Graph extractors<br/>Java · Kotlin · C# · TS/JS · Python<br/>Go · Rust · PHP · Ruby · Swift (tree-sitter)]
         C --> D[Embedding<br/>nomic-embed-text]
         D --> E[(PostgreSQL<br/>pgvector + full-text)]
         GR --> E
@@ -83,6 +83,7 @@ Fixed-size text windows cut methods in half, so each file type is split along it
 | File type | Split into | Example symbol |
 |---|---|---|
 | Java | One **outline** per class (signatures only, no bodies) and one chunk per method or constructor, including its Javadoc | `OwnerController#processCreationForm` |
+| Go, Rust, PHP, Ruby, Swift | The same, from the declarations of their syntax trees (a Go method is a chunk of its own, a Rust `impl` block an outline plus one chunk per function). Comments right above a declaration stay with it. | `OwnerService#Register` |
 | Kotlin, C#, TypeScript, JavaScript, Python | One chunk per type; a large type becomes an outline plus one chunk per method. Top-level functions and multi-line declarations get a chunk each, the remaining lines (imports, constants) one more. The types and their lines come from the code graph's readers | `OrderService#create`, `useLineMap` |
 | Markdown | One chunk per heading section, keeping the heading path | `Setup > Docker` |
 | OpenAPI / Swagger | One chunk per endpoint and one per schema | `POST /owners` |
@@ -95,7 +96,7 @@ Chunks larger than about 700 tokens are split again on line boundaries. Each chu
 
 Keyword matches alone never make a question answerable: at least one chunk must pass the similarity threshold, so the "not found" guardrail keeps working. `GET /api/search?mode=vector|hybrid` returns the retrieved chunks without calling the model, which makes the two modes easy to compare.
 
-### One code graph for six languages
+### One code graph for eleven languages
 Java is read with JavaParser (a full AST). For the other languages there is no parser dependency: small readers blank out comments and strings (so a class named in a comment is not a reference), find the declarations and where each one ends (braces, or the indentation in Python), and collect the names a type uses. Every language produces the same structure with Java-like names (`package.Type`), so the graph builder, the API and the UI work the same for all of them.
 
 | Language | Nodes | References are found through |
@@ -105,12 +106,23 @@ Java is read with JavaParser (a full AST). For the other languages there is no p
 | C# | classes, interfaces, structs, enums, records | namespaces and `using`; by naming rule, `IName` is an interface |
 | TypeScript, JavaScript | classes, interfaces, enums, and a **module** node for each file without them (React components, function libraries) | relative imports, `@/` alias, `require`, barrel files (`export { A } from './a'`) |
 | Python | classes (nested ones too), enums, protocols, and a **module** node for each file without classes | relative and absolute `from … import`, `import … as` |
+| Go | structs and interfaces; one **module** node per package for its functions | the folder is the package, so types see each other without imports; an import is any tail of its module path (`github.com/acme/shop/internal/repository` is the folder `internal/repository`); embedded types extend |
+| Rust | structs, enums, traits; a **module** node per file with functions | the path below `src` names the module; `use crate::…`, `self::`, `super::` and groups; `impl Trait for Type` implements, supertraits extend |
+| PHP | classes, interfaces, traits, enums | namespaces and `use` (with `as`), the way PHP names classes; used traits are supertypes |
+| Ruby | classes and modules that hold methods or mixins (a module that only holds classes is a namespace) | nesting: a constant is looked up in the modules around the class; `include` and `extend` are supertypes |
+| Swift | classes, structs, enums, protocols (an `extension` gives its methods to the type) | the target (`Sources/Core/…` is `Core`) is the package, `import Core` makes it visible; one **module** node per package for free functions |
 
 ![The code graph of a TypeScript project in the folder view: one coloured box per folder category, with the categories listed in the legend](docs/graph-typescript.jpg)
 
 An import can point to a type of a file, or to the file itself (a module of functions), and a reader cannot always tell which, so an import resolves to several candidate names and the repository decides. Imports that match nothing in the repository (libraries) are dropped; an import through a base folder (`components/Button`) is accepted when exactly one type ends with that name. Test files are recognized by folder and file name in every language and hidden by default; minified code and vendored or served files (`vendor/`, `public/`, `static/`, `assets/`) are skipped.
 
-These are approximate readers, not compilers. Dynamic imports, `export *`, wildcard imports in Python and path aliases other than `@/` and `~/` are not followed, and a Kotlin file with only top-level functions has no node. Go, Rust, PHP, Ruby and Swift are not covered yet. A repository that was indexed before its language was supported shows a **Rebuild graph** button (`POST /api/sources/{id}/graph/rebuild`): it takes a few seconds and does not touch the embeddings.
+### tree-sitter for Go, Rust, PHP, Ruby and Swift
+These five languages are read with [tree-sitter](https://tree-sitter.github.io), which gives a real syntax tree for each: the declarations, their members and every call are found by what they are, not by how they look, and a file that does not fully parse still gives what is readable. One shared base turns the trees into the same raw form the other readers produce, so the code graph, the call graph, the endpoint routes and the chunker need no knowledge of them. The parsers and their native libraries come from the `io.github.bonede` Maven artifacts (Windows, Linux and macOS, x86-64 and ARM, except Windows ARM); where they cannot load, these languages fall back to plain text windows and the other languages are unaffected. The ranges tree-sitter reports are bytes, which the wrapper turns back into text, so non-ASCII source is handled.
+
+Calls are resolved the way Java's are: a receiver is `this`, a field of the type, a parameter or local whose type is declared (or built by `Type::new`, `new Type`, `Type.new`, `Type{}`, `Type()`), a type, or the value of another call, whose return type is followed. Go and Rust compare the number of arguments; PHP, Ruby and Swift do not, since defaults and optional parameters are common. A function call without a receiver is a call on the type (or its module or package) around it; PHP's own functions (`count`) and Ruby's keywords (`puts`, `raise`) are left out. Swift does not tell a superclass from a protocol, so the first name after a class is taken as its superclass.
+
+### Limits of the readers
+These are approximate readers, not compilers. Dynamic imports, `export *`, wildcard imports in Python and path aliases other than `@/` and `~/` are not followed, and a Kotlin file with only top-level functions has no node. Go interfaces are implemented implicitly, so Go has no "implements" edges; a Rust `impl` outside the file of its type, generics and macros, Ruby's metaprogramming (`define_method`, Rails associations) and Swift's operators and property wrappers are not followed. A repository that was indexed before its language was supported shows a **Rebuild graph** button (`POST /api/sources/{id}/graph/rebuild`): it takes a few seconds and does not touch the embeddings.
 
 ### A graph you can read
 Hundreds of types and references are a hairball unless the picture adds structure. The default **By folder** view does this:
@@ -194,7 +206,7 @@ Putting the relevance check into the answer prompt itself ("reply NO_ANSWER if�
 | Backend | Java 21, Spring Boot 4.1, Spring AI 2.0, Spring JDBC |
 | LLM / embeddings | [Ollama](https://ollama.com): `qwen2.5-coder:3b` (chat), `nomic-embed-text` (768-dim embeddings) |
 | Database | PostgreSQL 17 + pgvector (HNSW index, cosine distance) + full-text search (GIN index) |
-| Parsing | JavaParser (AST), own readers for the Kotlin, C#, TypeScript, JavaScript and Python graph, SnakeYAML (OpenAPI), JGit (cloning) |
+| Parsing | JavaParser (AST), tree-sitter for Go, Rust, PHP, Ruby and Swift, own readers for the Kotlin, C#, TypeScript, JavaScript and Python graph, SnakeYAML (OpenAPI), JGit (cloning) |
 | Frontend | React 19, TypeScript, Vite, react-markdown, Cytoscape.js (ELK layered and fCoSE force layouts) |
 | Models | Ollama (default), OpenAI-compatible APIs and Anthropic as optional hosted chat models |
 | Observability | Micrometer, Prometheus endpoint |
@@ -393,6 +405,7 @@ backend/src/main/java/dev/codebase/assistant/
 │   └── chunking/    # Java (AST), Markdown, OpenAPI and plain-text chunkers
 ├── graph/           # Code graph: one extractor per language, resolution, storage, graph API; the Java call graph
 ├── calls/           # Call graph from the text (Kotlin, C#, TS/JS, Python); callers, callees, reach of a change
+├── syntax/          # tree-sitter readers for Go, Rust, PHP, Ruby and Swift: types, calls and declarations to chunk
 ├── overview/        # Repository overview: stack, endpoints, data model, structure metrics
 ├── architecture/    # Architecture rules: layers, rules in YAML, checks against the code graph
 ├── history/         # Git mirrors, change history and hotspots
@@ -438,6 +451,7 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Branch comparison:** a feature branch in a real Git repository compared with where it branched off while the default branch moved on: changed, new and removed methods, the endpoints and tests they reach, dependent packages, a broken rule, and a branch that repairs it.
 - **Branches, tags and tokens:** a Git remote cloned on its default branch, a branch and a tag (and a missing one failing with a clear message), the remote's branches, tags and default branch listed without cloning, the same URL on another ref as another repository, the Git history of a source on a branch, a token that is stored and never returned (and refused for http and for folders), and the messages for a private or unreachable repository.
 - **Tour and summaries:** every stop of the tour of a small Spring project, the Markdown guide with links, the package digests from the deepest up, and the cleaning of a model's summary.
+- **tree-sitter (Go, Rust, PHP, Ruby, Swift):** a small project per language read into its code graph (nodes, uses, extends and implements edges, a package's functions as one node) and call graph (package-level and same-module functions in another file, fields typed by an interface, values returned by a constructor function, mixins, extensions, imports under an alias, the language's own functions left out), non-ASCII source, a file that does not parse, overloads the source cannot tell apart, and the chunks of each language (comments kept with their declaration, a large class as an outline plus its methods).
 - **Code graph (Kotlin, C#, TypeScript, JavaScript, Python):** a small project per language, with relative imports, barrel files, nested classes, module nodes, test-file detection, comment and string blanking, and minified or vendored files.
 
 ## Retrieval evaluation
@@ -459,7 +473,7 @@ The hybrid search only changes questions that name identifiers: "Where is `findP
 
 - [x] Streaming answers
 - [x] Hybrid search: vector + PostgreSQL full-text search, merged with Reciprocal Rank Fusion
-- [x] Code graph of types and packages, for Java, Kotlin, C#, TypeScript, JavaScript and Python
+- [x] Code graph of types and packages, for Java, Kotlin, C#, TypeScript, JavaScript, Python, Go, Rust, PHP, Ruby and Swift
 - [x] CI: tests, lint, build and Docker images on every push
 - [x] One-command start with Docker Compose
 - [x] Hosted chat model profiles (OpenAI-compatible, Anthropic) for fast answers
@@ -469,13 +483,14 @@ The hybrid search only changes questions that name identifiers: "Where is `findP
 - [x] Repository overview: stack, endpoints, data model and structure metrics
 - [x] The route of each endpoint through the code: controller -> service -> repository -> entity
 - [x] Architecture rules with a report of the references that break them
-- [x] Call graph: callers, callees and the reach of a change (Java, Kotlin, C#, TypeScript, JavaScript, Python)
+- [x] Call graph: callers, callees and the reach of a change (Java, Kotlin, C#, TypeScript, JavaScript, Python, Go, Rust, PHP, Ruby, Swift)
 - [x] Endpoint routes method by method
 - [x] Package summaries, hotspots from the Git history, a guided tour with an onboarding guide, and branch and pull request analysis
 - [x] MCP server: the index as tools for Claude Code, Cursor and other MCP clients
 - [x] Private repositories (access token) and a branch or tag to index
 - [ ] Grafana dashboard for the metrics
-- [ ] Code graph for Go, Rust, PHP, Ruby and Swift, and for Kotlin files with only top-level functions
+- [x] tree-sitter for Go, Rust, PHP, Ruby and Swift
+- [ ] Kotlin files with only top-level functions, and more languages (C, C++, Scala, Dart)
 
 ## License
 

@@ -263,7 +263,7 @@ public final class Code {
 			"thirdparty", "wwwroot", "site-packages");
 
 	/** A file in a folder of assets or vendored libraries, or a minified bundle. */
-	static boolean isAssetOrVendored(String path) {
+	public static boolean isAssetOrVendored(String path) {
 		String[] segments = path.replace('\\', '/').toLowerCase(Locale.ROOT).split("/");
 		for (int i = 0; i < segments.length - 1; i++) {
 			if (ASSET_FOLDERS.contains(segments[i])) {
@@ -275,22 +275,22 @@ public final class Code {
 	}
 
 	/** "src/app/user.service.ts" -> "src.app.user.service": the path as dotted names, without the extension. */
-	static String dottedPath(String path) {
+	public static String dottedPath(String path) {
 		String withoutExtension = path.replaceAll("\\.[A-Za-z0-9]+$", "");
 		return dotted(withoutExtension);
 	}
 
-	static String dotted(String slashed) {
+	public static String dotted(String slashed) {
 		return slashed.replace('\\', '/').replaceAll("^/+|/+$", "").replace('/', '.');
 	}
 
 	/** "src.app.user" -> "src.app"; "user" -> "". */
-	static String parent(String dotted) {
+	public static String parent(String dotted) {
 		int dot = dotted.lastIndexOf('.');
 		return dot < 0 ? "" : dotted.substring(0, dot);
 	}
 
-	static String lastSegment(String dotted) {
+	public static String lastSegment(String dotted) {
 		return dotted.substring(dotted.lastIndexOf('.') + 1);
 	}
 

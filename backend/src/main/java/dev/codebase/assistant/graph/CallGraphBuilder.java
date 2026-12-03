@@ -367,7 +367,8 @@ public class CallGraphBuilder {
 
 	/** Each declared method that overrides or implements one of a supertype, by name and number of parameters. */
 	private List<MethodOverride> overrides() {
-		List<MethodOverride> result = new ArrayList<>();
+		// A set: overloads that the source cannot tell apart share an id, and so would share an override
+		Set<MethodOverride> result = new LinkedHashSet<>();
 		for (MethodInfo method : infos) {
 			if (method.isStatic() || method.name().equals(JavaCallExtractor.CONSTRUCTOR)) {
 				continue;
@@ -381,7 +382,7 @@ public class CallGraphBuilder {
 				}
 			}
 		}
-		return result;
+		return List.copyOf(result);
 	}
 
 	private String id(MethodInfo method) {

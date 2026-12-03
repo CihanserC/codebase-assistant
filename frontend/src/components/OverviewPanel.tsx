@@ -34,8 +34,20 @@ interface Props {
 
 type Entity = Overview['entities'][number]
 
-/** The languages the call graph reads (see TextCallExtractor and JavaCallExtractor) */
-const CALL_GRAPH_LANGUAGES = new Set(['Java', 'Kotlin', 'C#', 'TypeScript', 'JavaScript', 'Python'])
+/** The languages the call graph reads (see JavaCallExtractor, TextCallExtractor and TreeSitter) */
+const CALL_GRAPH_LANGUAGES = new Set([
+  'Java',
+  'Kotlin',
+  'C#',
+  'TypeScript',
+  'JavaScript',
+  'Python',
+  'Go',
+  'Rust',
+  'PHP',
+  'Ruby',
+  'Swift',
+])
 
 const hasCallGraph = (overview: Overview) => overview.languages.some((l) => CALL_GRAPH_LANGUAGES.has(l.name))
 
@@ -653,9 +665,9 @@ function Calls({ source, onAsk }: { source: RepoSource; onAsk: (q: string) => vo
         </label>
       </div>
       <p className="muted-note">
-        Who calls a method, what it calls, and what a change to it reaches. Java is read from its syntax tree, the other
-        languages from their text; a call through an interface counts
-        for every implementation.
+        Who calls a method, what it calls, and what a change to it reaches. Java, Go, Rust, PHP, Ruby and Swift are read
+        from their syntax trees, the other languages from their text; a call through an interface counts for every
+        implementation.
       </p>
       <label className="check">
         <input type="checkbox" checked={tests} onChange={(event) => setTests(event.target.checked)} /> Include tests

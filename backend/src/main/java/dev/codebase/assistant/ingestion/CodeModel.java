@@ -12,6 +12,7 @@ import dev.codebase.assistant.graph.GraphBuilder.Graph;
 import dev.codebase.assistant.graph.GraphExtractors;
 import dev.codebase.assistant.graph.JavaCallExtractor;
 import dev.codebase.assistant.graph.JavaGraphExtractor.TypeInfo;
+import dev.codebase.assistant.syntax.TreeSitter;
 
 /**
  * The code graph and the call graph of a set of files held in memory, built the way indexing builds them but without
@@ -41,6 +42,9 @@ public record CodeModel(Graph graph, CallGraph calls) {
 				}
 				else if (textCalls.supports(path)) {
 					calls.add(textCalls.extract(path, content, typesByPath.getOrDefault(path, List.of())));
+				}
+				else if (TreeSitter.supports(path)) {
+					calls.add(TreeSitter.read(path, content).calls());
 				}
 			}
 			catch (RuntimeException ex) {
