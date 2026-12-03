@@ -1,0 +1,359 @@
+package dev.codebase.assistant;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+import dev.codebase.assistant.chat.ChatService.SourceRef;
+import dev.codebase.assistant.graph.GraphRepository;
+import dev.codebase.assistant.ingestion.IngestionService;
+import dev.codebase.assistant.overview.OverviewController.OverviewView;
+import dev.codebase.assistant.source.RepoSource;
+import dev.codebase.assistant.source.SourceRepository;
+import dev.codebase.assistant.source.SourceStatus;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.client.RestClient;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The whole application against a real PostgreSQL with pgvector (in Docker): the schema, indexing through the REST
+ * API, the vector and full-text search, re-indexing and deletion. The embedding model is replaced by
+ * {@link HashingEmbeddingModel}, so no Ollama is needed; the chat model is never called.
+ */
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
+		"spring.ai.model.embedding=none", "spring.ai.ollama.init.pull-model-strategy=never",
+		// The hashed vectors are less similar than real embeddings; every chunk sharing a word must stay a candidate
+		"assistant.retrieval.similarity-threshold=0.05" })
+@Testcontainers
+class IndexingIT {
+
+	@Container
+	@ServiceConnection
+	static final PostgreSQLContainer postgres = new PostgreSQLContainer(
+			DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"))
+		// A test table is small enough for an exact sequential scan; a real index of thousands of chunks uses the
+		// HNSW index, and only then does the source filter come after the candidates. Force the index here too.
+		.withCommand("postgres", "-c", "enable_seqscan=off");
+
+	@TestConfiguration
+	static class FakeEmbeddings {
+
+		@Bean
+		EmbeddingModel embeddingModel() {
+			return new HashingEmbeddingModel();
+		}
+
+	}
+
+	@Value("${local.server.port}")
+	int port;
+
+	@Autowired
+	SourceRepository sources;
+
+	@Autowired
+	GraphRepository graphs;
+
+	@Autowired
+	JdbcClient jdbc;
+
+	RestClient http;
+
+	@BeforeEach
+	void client() {
+		http = RestClient.builder()
+			.baseUrl("http://localhost:" + port)
+			// Status codes are asserted by the tests, not turned into exceptions
+			.defaultStatusHandler(HttpStatusCode::isError, (request, response) -> {
+			})
+			.build();
+	}
+
+	@Test
+	void indexesAFolderWithItsGraphOverviewAndChunks(@TempDir Path repo) throws Exception {
+		writeSpringProject(repo);
+
+		RepoSource source = indexed(repo);
+
+		assertThat(source.status()).isEqualTo(SourceStatus.READY);
+		assertThat(source.fileCount()).isEqualTo(4);
+		// Every chunk the source reports is stored, under the run that is now live
+		assertThat(chunkCount(source.id(), source.indexRun())).isEqualTo(source.chunkCount()).isGreaterThan(4);
+		assertThat(chunkCount(source.id(), null)).isEqualTo(source.chunkCount());
+		assertThat(chunkPaths(source.id())).contains(IngestionService.OVERVIEW_PATH, "src/main/java/shop/OwnerController.java");
+
+		assertThat(graphs.nodes(source.id(), false)).extracting(GraphRepository.NodeRow::name)
+			.contains("Owner", "OwnerController", "OwnerRepository");
+		assertThat(source.graphBuiltAt()).isNotNull();
+
+		// The overview goes through the JSONB column and back
+		OverviewView view = http.get().uri("/api/sources/{id}/overview", source.id()).retrieve().body(OverviewView.class);
+		assertThat(view.overview().frameworks()).contains("Spring MVC", "Spring Data JPA");
+		assertThat(view.overview().endpoints()).anySatisfy(endpoint -> {
+			assertThat(endpoint.method()).isEqualTo("POST");
+			assertThat(endpoint.path()).isEqualTo("/owners/new");
+			assertThat(endpoint.handler()).isEqualTo("OwnerController#processCreationForm");
+		});
+		assertThat(view.overview().entities()).anySatisfy(entity -> {
+			assertThat(entity.name()).isEqualTo("Owner");
+			assertThat(entity.table()).isEqualTo("owners");
+		});
+		assertThat(view.builtAt()).isNotNull();
+		assertThat(view.metrics().types()).isGreaterThanOrEqualTo(3);
+	}
+
+	@Test
+	void theKeywordSearchFindsTheDefinitionOfANamedMethod(@TempDir Path repo) throws Exception {
+		writeSpringProject(repo);
+		RepoSource source = indexed(repo);
+
+		List<SourceRef> hits = search("What does processCreationForm do?", source.id(), "hybrid");
+
+		// The full-text query and the definition pattern run in PostgreSQL, not in Java
+		assertThat(hits).isNotEmpty();
+		assertThat(hits.getFirst().symbol()).isEqualTo("OwnerController#processCreationForm");
+		assertThat(hits.getFirst().match()).isIn("keyword", "both");
+		assertThat(hits).allSatisfy(hit -> assertThat(hit.sourceId()).isEqualTo(source.id()));
+	}
+
+	/**
+	 * pgvector's HNSW index finds its candidates before the source filter is applied. Without iterative scans, a
+	 * question about a small repository next to a large one finds nothing: the index's 40 candidates are all chunks
+	 * of the large one. The question uses the large repository's words, so well over 40 of its chunks are closer to
+	 * it than any chunk of the small one. (Every text has the same "File:" header and its own words, like real code;
+	 * 600 near-identical texts and one outlier would make the outlier unreachable in the HNSW graph whatever the
+	 * setting.)
+	 */
+	@Test
+	void aScopedSearchFindsASmallRepositoryNextToALargeOne(@TempDir Path large, @TempDir Path small) throws Exception {
+		for (int i = 0; i < 600; i++) {
+			Files.writeString(large.resolve("part-" + i + ".txt"), words(i, 12, 0));
+		}
+		for (int i = 0; i < 4; i++) {
+			Files.writeString(small.resolve("note-" + i + ".txt"), words(i, 12, 300));
+		}
+		RepoSource largeSource = indexed(large);
+		RepoSource smallSource = indexed(small);
+		assertThat(largeSource.chunkCount()).isGreaterThan(600);
+
+		List<SourceRef> scoped = search(words(-1, 6, 0), smallSource.id(), "vector");
+
+		assertThat(scoped).extracting(SourceRef::path).anyMatch(path -> path.startsWith("note-"));
+		assertThat(scoped).allSatisfy(hit -> assertThat(hit.sourceId()).isEqualTo(smallSource.id()));
+	}
+
+	/**
+	 * Words from a vocabulary of 300 made-up three-letter words starting at the given offset (0 and 300 give two
+	 * vocabularies without a common word), the same for the same seed.
+	 */
+	private static String words(long seed, int count, int offset) {
+		java.util.Random random = new java.util.Random(seed);
+		StringBuilder text = new StringBuilder();
+		for (int i = 0; i < count; i++) {
+			int n = offset + random.nextInt(300);
+			text.append((char) ('b' + n / 26 % 26)).append((char) ('a' + n % 26)).append((char) ('c' + n / 100)).append(' ');
+		}
+		return text.toString().trim();
+	}
+
+	@Test
+	void aReindexReplacesTheChunksAndAFailedOneKeepsThem(@TempDir Path parent) throws Exception {
+		Path repo = Files.createDirectory(parent.resolve("notes"));
+		Files.writeString(repo.resolve("first.md"), "# First\n\nThe first note about deployments.");
+		RepoSource first = indexed(repo);
+		String firstRun = first.indexRun();
+
+		Files.writeString(repo.resolve("second.md"), "# Second\n\nThe second note about rollbacks.");
+		RepoSource second = reindexed(first.id());
+
+		assertThat(second.status()).isEqualTo(SourceStatus.READY);
+		assertThat(second.indexRun()).isNotEqualTo(firstRun);
+		assertThat(second.fileCount()).isEqualTo(2);
+		// The old run is gone, the new one is complete
+		assertThat(chunkCount(first.id(), firstRun)).isZero();
+		assertThat(chunkCount(first.id(), null)).isEqualTo(chunkCount(first.id(), second.indexRun()))
+			.isEqualTo(second.chunkCount());
+		assertThat(chunkPaths(first.id())).contains("second.md");
+
+		// A re-index that fails leaves the live index and its numbers as they were
+		deleteRecursively(repo);
+		RepoSource failed = reindexed(first.id());
+
+		assertThat(failed.status()).isEqualTo(SourceStatus.FAILED);
+		assertThat(failed.error()).contains("Folder not found");
+		assertThat(failed.indexRun()).isEqualTo(second.indexRun());
+		assertThat(failed.chunkCount()).isEqualTo(second.chunkCount());
+		assertThat(chunkCount(first.id(), null)).isEqualTo(second.chunkCount());
+		assertThat(search("Which note is about rollbacks?", first.id(), "vector")).extracting(SourceRef::path)
+			.contains("second.md");
+	}
+
+	@Test
+	void deletingASourceRemovesItsChunksGraphAndOverview(@TempDir Path repo) throws Exception {
+		writeSpringProject(repo);
+		RepoSource source = indexed(repo);
+
+		var deleted = http.delete().uri("/api/sources/{id}", source.id()).retrieve().toBodilessEntity();
+
+		assertThat(deleted.getStatusCode().value()).isEqualTo(204);
+		assertThat(sources.findById(source.id())).isEmpty();
+		assertThat(chunkCount(source.id(), null)).isZero();
+		assertThat(graphs.nodes(source.id(), true)).isEmpty();
+		assertThat(jdbc.sql("SELECT count(*) FROM repo_overview WHERE source_id = ?").param(source.id())
+			.query(Integer.class)
+			.single()).isZero();
+		var overview = http.get().uri("/api/sources/{id}/overview", source.id()).retrieve().toBodilessEntity();
+		assertThat(overview.getStatusCode().value()).isEqualTo(404);
+	}
+
+	// --- helpers ---
+
+	private RepoSource indexed(Path folder) throws InterruptedException {
+		RepoSource accepted = http.post()
+			.uri("/api/sources")
+			.body(Map.of("location", folder.toAbsolutePath().toString()))
+			.retrieve()
+			.body(RepoSource.class);
+		return awaitDone(accepted.id());
+	}
+
+	private RepoSource reindexed(long id) throws InterruptedException {
+		var response = http.post().uri("/api/sources/{id}/reindex", id).retrieve().toBodilessEntity();
+		assertThat(response.getStatusCode().value()).isEqualTo(202);
+		return awaitDone(id);
+	}
+
+	/** Indexing runs in the background; the request only marks the source as INDEXING. */
+	private RepoSource awaitDone(long id) throws InterruptedException {
+		long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+		while (System.nanoTime() < deadline) {
+			RepoSource source = sources.findById(id).orElseThrow();
+			if (source.status() != SourceStatus.INDEXING && source.status() != SourceStatus.PENDING) {
+				return source;
+			}
+			Thread.sleep(100);
+		}
+		throw new AssertionError("Source " + id + " was still being indexed after 60 s");
+	}
+
+	private List<SourceRef> search(String question, Long sourceId, String mode) {
+		return http.get()
+			.uri(builder -> builder.path("/api/search")
+				.queryParam("q", question)
+				.queryParamIfPresent("sourceId", java.util.Optional.ofNullable(sourceId))
+				.queryParam("mode", mode)
+				.build())
+			.retrieve()
+			.body(new ParameterizedTypeReference<List<SourceRef>>() {
+			});
+	}
+
+	/** The chunks of a source, or of one of its runs. */
+	private int chunkCount(long sourceId, String run) {
+		return jdbc.sql("""
+				SELECT count(*) FROM vector_store
+				WHERE metadata->>'sourceId' = :source AND (CAST(:run AS text) IS NULL OR metadata->>'indexRun' = :run)""")
+			.param("source", String.valueOf(sourceId))
+			.param("run", run)
+			.query(Integer.class)
+			.single();
+	}
+
+	private List<String> chunkPaths(long sourceId) {
+		return jdbc.sql("SELECT DISTINCT metadata->>'path' FROM vector_store WHERE metadata->>'sourceId' = ?")
+			.param(String.valueOf(sourceId))
+			.query(String.class)
+			.list();
+	}
+
+	private static void writeSpringProject(Path repo) throws IOException {
+		Path code = Files.createDirectories(repo.resolve("src/main/java/shop"));
+		Files.writeString(repo.resolve("pom.xml"), """
+				<project>
+				  <dependencies>
+				    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
+				    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-data-jpa</artifactId></dependency>
+				  </dependencies>
+				</project>
+				""");
+		Files.writeString(code.resolve("Owner.java"), """
+				package shop;
+
+				import jakarta.persistence.Entity;
+				import jakarta.persistence.Id;
+				import jakarta.persistence.Table;
+
+				@Entity
+				@Table(name = "owners")
+				public class Owner {
+				    @Id
+				    private Long id;
+				    private String lastName;
+				}
+				""");
+		Files.writeString(code.resolve("OwnerRepository.java"), """
+				package shop;
+
+				public interface OwnerRepository {
+				    void save(Owner owner);
+				}
+				""");
+		Files.writeString(code.resolve("OwnerController.java"), """
+				package shop;
+
+				import org.springframework.web.bind.annotation.PostMapping;
+				import org.springframework.web.bind.annotation.RequestMapping;
+				import org.springframework.web.bind.annotation.RestController;
+
+				@RestController
+				@RequestMapping("/owners")
+				public class OwnerController {
+
+				    private final OwnerRepository owners;
+
+				    public OwnerController(OwnerRepository owners) {
+				        this.owners = owners;
+				    }
+
+				    @PostMapping("/new")
+				    public String processCreationForm(Owner owner) {
+				        owners.save(owner);
+				        return "redirect:/owners";
+				    }
+
+				    public String showList() {
+				        return "owners/list";
+				    }
+				}
+				""");
+	}
+
+	private static void deleteRecursively(Path dir) throws IOException {
+		try (var paths = Files.walk(dir)) {
+			paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+		}
+	}
+
+}

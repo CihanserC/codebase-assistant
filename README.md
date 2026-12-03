@@ -323,6 +323,7 @@ docker-compose.yml                    # PostgreSQL + pgvector, Ollama, backend, 
 ```bash
 cd backend
 ./mvnw test          # unit tests, no database or model needed
+./mvnw verify        # plus the integration tests: PostgreSQL with pgvector in Docker (Testcontainers)
 
 cd frontend
 npm run lint && npm run build
@@ -340,6 +341,7 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Answer limits:** token, repetition and time limits on a streamed answer.
 - **Code graph (Java):** inheritance and uses resolved through imports and the same package, nested types, edge weights, test classes, unparsable files.
 - **Overview:** frameworks from build files, endpoints with class-level prefixes in several frameworks, entities and their relations, entry points, and the package metrics and cycles of a small graph.
+- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it) and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
 - **Code graph (Kotlin, C#, TypeScript, JavaScript, Python):** a small project per language, with relative imports, barrel files, nested classes, module nodes, test-file detection, comment and string blanking, and minified or vendored files.
 
 ## Retrieval evaluation
