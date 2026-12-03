@@ -6,6 +6,7 @@ import dev.codebase.assistant.graph.CallGraphBuilder.Call;
 import dev.codebase.assistant.graph.CallGraphBuilder.CallGraph;
 import dev.codebase.assistant.graph.CallGraphBuilder.Method;
 import dev.codebase.assistant.graph.CallGraphBuilder.MethodOverride;
+import dev.codebase.assistant.graph.CallGraphBuilder.Request;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -30,6 +31,7 @@ public class CallRepository {
 	public void replace(long sourceId, CallGraph graph) {
 		jdbc.sql("DELETE FROM code_call WHERE source_id = ?").param(sourceId).update();
 		jdbc.sql("DELETE FROM code_override WHERE source_id = ?").param(sourceId).update();
+		jdbc.sql("DELETE FROM code_request WHERE source_id = ?").param(sourceId).update();
 		jdbc.sql("DELETE FROM code_method WHERE source_id = ?").param(sourceId).update();
 		template.batchUpdate("""
 				INSERT INTO code_method (source_id, id, type_fqn, name, signature, path, start_line, end_line, declared, is_test)
@@ -59,6 +61,14 @@ public class CallRepository {
 					ps.setString(2, override.method());
 					ps.setString(3, override.overridden());
 				});
+		template.batchUpdate("INSERT INTO code_request (source_id, caller, method, path, line) VALUES (?, ?, ?, ?, ?)",
+				graph.requests(), 500, (ps, request) -> {
+					ps.setLong(1, sourceId);
+					ps.setString(2, request.caller());
+					ps.setString(3, request.method());
+					ps.setString(4, request.path());
+					ps.setInt(5, request.line());
+				});
 	}
 
 	public CallGraph load(long sourceId) {
@@ -73,7 +83,11 @@ public class CallRepository {
 			.param(sourceId)
 			.query(MethodOverride.class)
 			.list();
-		return new CallGraph(methods, calls, overrides);
+		List<Request> requests = jdbc.sql("SELECT caller, method, path, line FROM code_request WHERE source_id = ?")
+			.param(sourceId)
+			.query(Request.class)
+			.list();
+		return new CallGraph(methods, calls, overrides, requests);
 	}
 
 }

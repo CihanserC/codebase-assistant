@@ -83,6 +83,15 @@ CREATE TABLE IF NOT EXISTS code_call (
     count     INT    NOT NULL,
     PRIMARY KEY (source_id, caller, callee)
 );
+-- HTTP requests a test sends to the application (MockMvc and the like); they tie it to an endpoint
+CREATE TABLE IF NOT EXISTS code_request (
+    source_id BIGINT NOT NULL REFERENCES repo_source (id) ON DELETE CASCADE,
+    caller    TEXT   NOT NULL,
+    method    TEXT   NOT NULL,
+    path      TEXT   NOT NULL,
+    line      INT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS code_request_source ON code_request (source_id);
 CREATE TABLE IF NOT EXISTS code_override (
     source_id  BIGINT NOT NULL REFERENCES repo_source (id) ON DELETE CASCADE,
     method     TEXT   NOT NULL,

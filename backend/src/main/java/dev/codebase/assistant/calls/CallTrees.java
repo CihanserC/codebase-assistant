@@ -19,6 +19,8 @@ import dev.codebase.assistant.graph.CallGraphBuilder.Call;
 import dev.codebase.assistant.graph.CallGraphBuilder.CallGraph;
 import dev.codebase.assistant.graph.CallGraphBuilder.Method;
 import dev.codebase.assistant.graph.CallGraphBuilder.MethodOverride;
+import dev.codebase.assistant.graph.CallGraphBuilder.Request;
+import dev.codebase.assistant.graph.HttpRequests;
 import dev.codebase.assistant.graph.JavaCallExtractor;
 import dev.codebase.assistant.overview.Overview.Endpoint;
 
@@ -51,11 +53,21 @@ public class CallTrees {
 	}
 
 	/**
+	 * A test that reaches an affected endpoint with an HTTP request (MockMvc and the like) rather than a call.
+	 *
+	 * @param test the id of the test method that sends it
+	 * @param line the line of the request in the test's file
+	 */
+	public record TestRequest(String test, String method, String path, int line) {
+	}
+
+	/**
 	 * @param endpoints the HTTP endpoints whose handlers' calls lead to the method
-	 * @param tests the test methods whose calls lead to it
+	 * @param tests the test methods whose calls lead to it, or whose requests reach one of those endpoints
+	 * @param requests the requests by which tests reach those endpoints
 	 */
 	public record Impact(MethodRef method, Step callers, Step callees, List<AffectedEndpoint> endpoints,
-			List<MethodRef> tests) {
+			List<MethodRef> tests, List<TestRequest> requests) {
 	}
 
 	static final int MAX_DEPTH = 6;
@@ -77,7 +89,10 @@ public class CallTrees {
 	/** Method -> the interface or superclass methods it overrides. */
 	private final Map<String, List<String>> overridden = new HashMap<>();
 
+	private final List<Request> requests;
+
 	public CallTrees(CallGraph graph) {
+		this.requests = graph.requests() == null ? List.of() : graph.requests();
 		graph.methods().forEach(method -> methods.put(method.id(), method));
 		for (Call call : graph.calls()) {
 			callersOf.computeIfAbsent(call.callee(), key -> new ArrayList<>()).add(call);
@@ -128,22 +143,65 @@ public class CallTrees {
 		Set<String> withItself = new LinkedHashSet<>(List.of(id));
 		withItself.addAll(reached);
 		List<AffectedEndpoint> affected = new ArrayList<>();
+		Set<Endpoint> affectedEndpoints = new HashSet<>();
 		for (Endpoint endpoint : endpoints) {
 			for (String caller : withItself) {
 				if (isHandler(methods.get(caller), endpoint)) {
 					affected.add(new AffectedEndpoint(endpoint.method(), endpoint.path(), endpoint.handler(),
 							endpoint.file(), endpoint.line()));
+					affectedEndpoints.add(endpoint);
 					break;
 				}
 			}
 		}
-		List<MethodRef> tests = reached.stream()
+
+		// Tests that send a request to an affected endpoint (MockMvc), and the tests that call those
+		Set<String> testIds = new LinkedHashSet<>(reached);
+		List<TestRequest> testRequests = new ArrayList<>();
+		if (!affectedEndpoints.isEmpty()) {
+			for (Request request : requests) {
+				Endpoint endpoint = endpointOf(request, endpoints);
+				if (endpoint != null && affectedEndpoints.contains(endpoint) && methods.containsKey(request.caller())) {
+					testRequests.add(new TestRequest(request.caller(), endpoint.method(), endpoint.path(),
+							request.line()));
+					testIds.add(request.caller());
+					testIds.addAll(reachingCallers(request.caller()));
+				}
+			}
+		}
+		List<MethodRef> tests = testIds.stream()
 			.map(methods::get)
-			.filter(Method::test)
+			.filter(m -> m != null && m.test())
 			.sorted(Comparator.comparing(Method::id))
 			.map(CallTrees::ref)
 			.toList();
-		return new Impact(ref(method), callers, callees, affected, tests);
+		testRequests.sort(Comparator.comparing(TestRequest::test).thenComparingInt(TestRequest::line));
+		return new Impact(ref(method), callers, callees, affected, tests, List.copyOf(testRequests));
+	}
+
+	/**
+	 * The endpoint a request goes to: of those whose method and path fit, the closest fit; null when none fits, or
+	 * when two fit equally well.
+	 */
+	static Endpoint endpointOf(Request request, List<Endpoint> endpoints) {
+		Endpoint best = null;
+		int bestFit = -1;
+		boolean tie = false;
+		for (Endpoint endpoint : endpoints) {
+			if (endpoint.path() == null || !HttpRequests.sameMethod(endpoint.method(), request.method())) {
+				continue;
+			}
+			int fit = HttpRequests.fit(endpoint.path(), request.path());
+			if (fit > bestFit) {
+				best = endpoint;
+				bestFit = fit;
+				tie = false;
+			}
+			else if (fit == bestFit && fit >= 0 && !endpoint.path().equals(best.path())) {
+				tie = true;
+			}
+		}
+		return tie ? null : best;
 	}
 
 	/** Steps after the handler method that a route shows: controller -> service -> repository. */

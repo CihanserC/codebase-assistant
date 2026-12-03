@@ -38,13 +38,13 @@ public record CodeModel(Graph graph, CallGraph calls) {
 		files.forEach((path, content) -> {
 			try {
 				if (path.endsWith(".java")) {
-					calls.add(javaCalls.extract(path, content));
+					calls.add(javaCalls.extract(path, content), content);
 				}
 				else if (textCalls.supports(path)) {
-					calls.add(textCalls.extract(path, content, typesByPath.getOrDefault(path, List.of())));
+					calls.add(textCalls.extract(path, content, typesByPath.getOrDefault(path, List.of())), content);
 				}
 				else if (TreeSitter.supports(path)) {
-					calls.add(TreeSitter.read(path, content).calls());
+					calls.add(TreeSitter.read(path, content).calls(), content);
 				}
 			}
 			catch (RuntimeException ex) {

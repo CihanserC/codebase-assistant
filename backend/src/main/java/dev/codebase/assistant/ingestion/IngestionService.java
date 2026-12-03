@@ -289,7 +289,8 @@ public class IngestionService {
 						// The other languages need the file's types, which the graph's reader gives again
 						builder.add(java ? callExtractor.extract(path, content)
 								: TreeSitter.supports(path) ? TreeSitter.read(path, content).calls()
-								: textCallExtractor.extract(path, content, graphExtractors.extract(path, content)));
+								: textCallExtractor.extract(path, content, graphExtractors.extract(path, content)),
+								content);
 					}
 				}
 			}
