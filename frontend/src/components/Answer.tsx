@@ -144,7 +144,7 @@ function SourceItem({
   const repo = repos.find((r) => (source.sourceId != null ? r.id === source.sourceId : r.name === source.sourceName))
   // The folder category of the file, with the colour it has in the graph
   const line = useLineMap(repo)?.lineOf(source.path) ?? null
-  const url = repo && fileUrl(repo.location, source.path, source.startLine, source.endLine)
+  const url = repo && fileUrl(repo.location, source.path, source.startLine, source.endLine, repo.commitSha)
   const fileName = source.path.split('/').pop()
   const folder = source.path.slice(0, source.path.length - (fileName?.length ?? 0))
   const snippetLines = source.snippet.split('\n')

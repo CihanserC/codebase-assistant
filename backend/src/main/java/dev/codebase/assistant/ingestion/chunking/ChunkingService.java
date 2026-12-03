@@ -12,7 +12,8 @@ public class ChunkingService {
 	/** ~700 tokens; nomic-embed-text works best well below its 2048-token context. */
 	static final int MAX_CHARS = 2500;
 
-	private final List<Chunker> chunkers = List.of(new OpenApiChunker(), new JavaChunker(), new MarkdownChunker());
+	private final List<Chunker> chunkers = List.of(new OpenApiChunker(), new JavaChunker(),
+			new DeclarationChunker(), new MarkdownChunker());
 
 	private final Chunker fallback = new PlainTextChunker();
 

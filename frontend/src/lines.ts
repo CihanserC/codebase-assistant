@@ -26,7 +26,7 @@ export interface LineMap {
 const cache = new Map<string, Promise<LineMap | null>>()
 
 function load(source: RepoSource): Promise<LineMap | null> {
-  const key = `${source.id}|${source.indexedAt}`
+  const key = `${source.id}|${source.indexedAt}|${source.graphBuiltAt}`
   let entry = cache.get(key)
   if (!entry) {
     entry = api
@@ -73,7 +73,7 @@ function load(source: RepoSource): Promise<LineMap | null> {
 /** The line map of a ready repository, or null while it loads or when there is none. */
 export function useLineMap(source: RepoSource | undefined): LineMap | null {
   const ready = source?.status === 'READY' ? source : undefined
-  const key = ready ? `${ready.id}|${ready.indexedAt}` : null
+  const key = ready ? `${ready.id}|${ready.indexedAt}|${ready.graphBuiltAt}` : null
   const [state, setState] = useState<{ key: string; map: LineMap | null } | null>(null)
 
   useEffect(() => {

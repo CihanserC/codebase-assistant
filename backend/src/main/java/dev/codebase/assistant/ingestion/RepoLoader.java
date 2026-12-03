@@ -1,18 +1,19 @@
 package dev.codebase.assistant.ingestion;
 
 import java.io.IOException;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.Repository;
 
 import org.springframework.stereotype.Component;
 import org.springframework.util.FileSystemUtils;
@@ -24,14 +25,23 @@ public class RepoLoader {
 	private static final Set<String> IGNORED_DIRS = Set.of(".git", ".idea", ".vscode", ".mvn", ".gradle",
 			"node_modules", "target", "build", "dist", "out", "coverage", "vendor", "__pycache__", ".next");
 
-	private static final Set<String> IGNORED_FILES = Set.of("package-lock.json", "yarn.lock", "pnpm-lock.yaml");
+	private static final Set<String> IGNORED_FILES = Set.of("package-lock.json", "yarn.lock", "pnpm-lock.yaml",
+			"cargo.lock", "poetry.lock", "composer.lock", "gemfile.lock");
 
-	private static final Set<String> EXTENSIONS = Set.of("java", "kt", "groovy", "gradle", "xml", "properties",
-			"yaml", "yml", "json", "sql", "md", "markdown", "txt", "ts", "tsx", "js", "jsx", "py", "go", "cs", "html",
-			"css", "sh");
+	private static final Set<String> EXTENSIONS = Set.of("java", "kt", "kts", "groovy", "gradle", "scala", "xml",
+			"properties", "yaml", "yml", "json", "toml", "sql", "md", "markdown", "txt", "ts", "tsx", "mts", "cts", "js",
+			"jsx", "mjs", "cjs", "vue", "svelte", "py", "go", "rs", "php", "rb", "swift", "cs", "c", "h", "cpp", "cc",
+			"hpp", "html", "css", "scss", "sh");
 
-	/** A folder on disk; temporary folders (fresh clones) are deleted on close. */
-	public record Workspace(Path root, boolean temporary) implements AutoCloseable {
+	/** Build and container files that have no extension. */
+	private static final Set<String> KNOWN_NAMES = Set.of("dockerfile", "makefile", "gemfile", "rakefile", "procfile");
+
+	/**
+	 * A folder on disk; temporary folders (fresh clones) are deleted on close.
+	 *
+	 * @param commitSha the checked-out commit, or null for a folder that is not a Git repository
+	 */
+	public record Workspace(Path root, boolean temporary, String commitSha) implements AutoCloseable {
 
 		@Override
 		public void close() {
@@ -52,36 +62,84 @@ public class RepoLoader {
 			Path dir = Files.createTempDirectory("codebase-assistant-");
 			// depth 1: we only need the latest version, not the whole history
 			try (Git git = Git.cloneRepository().setURI(location).setDirectory(dir.toFile()).setDepth(1).call()) {
-				return new Workspace(dir, true);
+				return new Workspace(dir, true, headOf(git.getRepository()));
+			}
+			catch (GitAPIException | RuntimeException ex) {
+				FileSystemUtils.deleteRecursively(dir);
+				throw ex;
 			}
 		}
 		Path dir = Path.of(location);
 		if (!Files.isDirectory(dir)) {
 			throw new IllegalArgumentException("Folder not found: " + location);
 		}
-		return new Workspace(dir, false);
+		return new Workspace(dir, false, localHead(dir));
 	}
 
-	public List<Path> listFiles(Path root, int maxFiles, long maxFileBytes) throws IOException {
+	/** The files to index, and how many indexable files were left out because of the limit. */
+	public record FileList(List<Path> files, int skipped) {
+	}
+
+	/**
+	 * The indexable files, in a fixed order (sorted by path, files of a folder before its subfolders), so the same
+	 * repository always gives the same files when it is larger than the limit.
+	 */
+	public FileList listFiles(Path root, int maxFiles, long maxFileBytes) throws IOException {
 		List<Path> files = new ArrayList<>();
-		Files.walkFileTree(root, new SimpleFileVisitor<>() {
+		int[] skipped = { 0 };
+		walk(root, maxFiles, maxFileBytes, files, skipped);
+		return new FileList(files, skipped[0]);
+	}
 
-			@Override
-			public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-				boolean ignored = !dir.equals(root) && IGNORED_DIRS.contains(dir.getFileName().toString());
-				return ignored ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
-			}
-
-			@Override
-			public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-				if (attrs.size() <= maxFileBytes && isIndexable(file.getFileName().toString())) {
-					files.add(file);
+	private static void walk(Path dir, int maxFiles, long maxFileBytes, List<Path> files, int[] skipped)
+			throws IOException {
+		List<Path> entries;
+		try (Stream<Path> list = Files.list(dir)) {
+			entries = list.sorted().toList();
+		}
+		List<Path> subdirs = new ArrayList<>();
+		for (Path entry : entries) {
+			if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+				if (!IGNORED_DIRS.contains(entry.getFileName().toString())) {
+					subdirs.add(entry);
 				}
-				return files.size() >= maxFiles ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
 			}
+			else if (Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
+					&& isIndexable(entry.getFileName().toString()) && Files.size(entry) <= maxFileBytes) {
+				if (files.size() < maxFiles) {
+					files.add(entry);
+				}
+				else {
+					skipped[0]++;
+				}
+			}
+		}
+		for (Path subdir : subdirs) {
+			walk(subdir, maxFiles, maxFileBytes, files, skipped);
+		}
+	}
 
-		});
-		return files;
+	/** The commit of a local folder that is the root of a Git repository; null otherwise or when unreadable. */
+	private static String localHead(Path dir) {
+		if (!Files.exists(dir.resolve(".git"))) {
+			return null;
+		}
+		try (Git git = Git.open(dir.toFile())) {
+			return headOf(git.getRepository());
+		}
+		catch (IOException | RuntimeException ex) {
+			return null;
+		}
+	}
+
+	private static String headOf(Repository repository) {
+		try {
+			ObjectId head = repository.resolve("HEAD");
+			return head == null ? null : head.getName();
+		}
+		catch (IOException ex) {
+			return null;
+		}
 	}
 
 	static boolean isGitUrl(String location) {
@@ -93,7 +151,7 @@ public class RepoLoader {
 		if (IGNORED_FILES.contains(name)) {
 			return false;
 		}
-		if (name.equals("dockerfile")) {
+		if (KNOWN_NAMES.contains(name)) {
 			return true;
 		}
 		int dot = name.lastIndexOf('.');

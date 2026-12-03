@@ -15,9 +15,9 @@ import java.util.regex.Pattern;
  * Small helpers for reading source code without a parser: blanking comments and string literals (so that a class
  * named in a comment is not a reference), finding the end of a block, and collecting the names a piece of code uses.
  */
-final class Code {
+public final class Code {
 
-	enum Style {
+	public enum Style {
 
 		/** Java, Kotlin, C#, JavaScript and TypeScript: // and slash-star comments, quotes, backticks */
 		C_LIKE,
@@ -38,7 +38,7 @@ final class Code {
 	 * The source with the content of comments and string literals replaced by spaces. Line breaks and the length
 	 * stay the same, so an index or a line number in the result is also valid in the original.
 	 */
-	static String blankNoise(String source, Style style) {
+	public static String blankNoise(String source, Style style) {
 		return style == Style.PYTHON ? blankPython(source) : blankCLike(source);
 	}
 
@@ -143,7 +143,7 @@ final class Code {
 	}
 
 	/** The index of every line start, so a character index can be turned into a line number. */
-	static int[] lineStarts(String text) {
+	public static int[] lineStarts(String text) {
 		List<Integer> starts = new ArrayList<>();
 		starts.add(0);
 		for (int i = 0; i < text.length(); i++) {
@@ -155,13 +155,13 @@ final class Code {
 	}
 
 	/** The 1-based line of a character index. */
-	static int lineOf(int[] lineStarts, int index) {
+	public static int lineOf(int[] lineStarts, int index) {
 		int at = Arrays.binarySearch(lineStarts, index);
 		return (at >= 0 ? at : -at - 2) + 1;
 	}
 
 	/** The index of the brace that closes the one at {@code open}, or -1 if the code ends first. */
-	static int matchingBrace(String text, int open) {
+	public static int matchingBrace(String text, int open) {
 		int depth = 0;
 		for (int i = open; i < text.length(); i++) {
 			char c = text.charAt(i);

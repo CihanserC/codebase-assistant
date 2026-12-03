@@ -1,15 +1,25 @@
-/** Link to a file on GitHub or GitLab, or null for local folders and other hosts. */
-export function fileUrl(location: string, path: string, startLine: number | null, endLine: number | null) {
+/**
+ * Link to a file on GitHub or GitLab, or null for local folders and other hosts. With the indexed commit, the link
+ * shows the version that was indexed, so the line numbers still match after the repository moves on.
+ */
+export function fileUrl(
+  location: string,
+  path: string,
+  startLine: number | null,
+  endLine: number | null,
+  commitSha?: string | null,
+) {
   const match = location.match(/^https?:\/\/(github\.com|gitlab\.com)\/(.+?)(\.git)?\/?$/)
   if (!match) return null
   const [, host, repo] = match
   const file = path.replace(/\\/g, '/')
+  const ref = commitSha || 'HEAD'
   if (host === 'github.com') {
     const lines = startLine ? `#L${startLine}-L${endLine ?? startLine}` : ''
-    return `https://github.com/${repo}/blob/HEAD/${file}${lines}`
+    return `https://github.com/${repo}/blob/${ref}/${file}${lines}`
   }
   const lines = startLine ? `#L${startLine}-${endLine ?? startLine}` : ''
-  return `https://gitlab.com/${repo}/-/blob/HEAD/${file}${lines}`
+  return `https://gitlab.com/${repo}/-/blob/${ref}/${file}${lines}`
 }
 
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
