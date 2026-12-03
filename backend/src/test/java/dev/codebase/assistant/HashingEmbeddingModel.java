@@ -3,6 +3,7 @@ package dev.codebase.assistant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,10 +24,14 @@ class HashingEmbeddingModel implements EmbeddingModel {
 
 	private static final Pattern WORD = Pattern.compile("\\p{L}+");
 
+	/** How many texts were embedded, to tell an embedded chunk from a reused one. */
+	final AtomicInteger embedded = new AtomicInteger();
+
 	@Override
 	public EmbeddingResponse call(EmbeddingRequest request) {
 		List<Embedding> embeddings = new ArrayList<>();
 		for (String text : request.getInstructions()) {
+			embedded.incrementAndGet();
 			embeddings.add(new Embedding(vector(text), embeddings.size()));
 		}
 		return new EmbeddingResponse(embeddings);
@@ -34,6 +39,7 @@ class HashingEmbeddingModel implements EmbeddingModel {
 
 	@Override
 	public float[] embed(Document document) {
+		embedded.incrementAndGet();
 		return vector(document.getText());
 	}
 

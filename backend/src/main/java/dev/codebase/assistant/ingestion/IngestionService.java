@@ -5,6 +5,9 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -67,10 +70,14 @@ public class IngestionService {
 
 	private final long maxFileBytes;
 
+	/** Part of every file's fingerprint: other vectors cannot be reused when the embedding model changes. */
+	private final String embeddingModel;
+
 	public IngestionService(SourceRepository sources, RepoLoader loader, ChunkingService chunking,
 			VectorStore vectorStore, ChunkRepository chunks, GraphRepository graphs, OverviewRepository overviews,
 			@Value("${assistant.ingestion.max-files}") int maxFiles,
-			@Value("${assistant.ingestion.max-file-bytes}") long maxFileBytes) {
+			@Value("${assistant.ingestion.max-file-bytes}") long maxFileBytes,
+			@Value("${spring.ai.ollama.embedding.model:}") String embeddingModel) {
 		this.sources = sources;
 		this.loader = loader;
 		this.chunking = chunking;
@@ -80,6 +87,7 @@ public class IngestionService {
 		this.overviews = overviews;
 		this.maxFiles = maxFiles;
 		this.maxFileBytes = maxFileBytes;
+		this.embeddingModel = embeddingModel;
 	}
 
 	@EventListener(ApplicationReadyEvent.class)
@@ -103,11 +111,13 @@ public class IngestionService {
 	/**
 	 * Runs in a background thread; progress is written to the repo_source table. The new chunks are written next to
 	 * the previous ones, which stay searchable until the new index is complete; a failed run removes only its own.
+	 * Files whose fingerprint is the same as in the previous run are not embedded again: their chunks are copied.
 	 */
 	@Async
 	public void ingest(long sourceId) {
 		RepoSource source = sources.findById(sourceId).orElseThrow();
 		String run = UUID.randomUUID().toString();
+		String previousRun = source.indexRun();
 		long started = System.currentTimeMillis();
 		try (Workspace workspace = loader.open(source.location())) {
 			FileList list = loader.listFiles(workspace.root(), maxFiles, maxFileBytes);
@@ -122,13 +132,17 @@ public class IngestionService {
 			buildGraph(sourceId, workspace.root(), files);
 			Overview overview = buildOverview(sourceId, workspace.root(), files);
 
+			Map<String, String> previousHashes = previousRun == null ? Map.of()
+					: chunks.fileHashes(sourceId, previousRun);
 			List<Document> batch = new ArrayList<>();
 			int chunkCount = 0;
+			int reusedFiles = 0;
+			int reusedChunks = 0;
 			if (overview != null) {
 				// One more chunk that answers "what is this project?", "which endpoints?", "what is the data model?"
 				for (CodeChunk chunk : chunking.fit(new CodeChunk(OVERVIEW_PATH, "overview", "Repository overview", null,
 						null, OverviewAnalyzer.describe(source.name(), overview)))) {
-					batch.add(toDocument(source, run, chunk));
+					batch.add(toDocument(source, run, chunk, null));
 				}
 			}
 			for (Path file : files) {
@@ -137,8 +151,18 @@ public class IngestionService {
 					continue;
 				}
 				String path = relativePath(workspace.root(), file);
+				String hash = fingerprint(content);
+				if (hash.equals(previousHashes.get(path))) {
+					int copied = chunks.copyFile(sourceId, previousRun, path, hash, run);
+					if (copied > 0) {
+						reusedFiles++;
+						reusedChunks += copied;
+						chunkCount += copied;
+						continue;
+					}
+				}
 				for (CodeChunk chunk : chunking.chunk(path, content)) {
-					batch.add(toDocument(source, run, chunk));
+					batch.add(toDocument(source, run, chunk, hash));
 					if (batch.size() == BATCH_SIZE) {
 						vectorStore.add(batch); // calls the embedding model, then inserts into pgvector
 						chunkCount += batch.size();
@@ -153,8 +177,9 @@ public class IngestionService {
 			}
 			sources.markReady(sourceId, run, files.size(), chunkCount);
 			int removed = chunks.deleteOtherRuns(sourceId, run);
-			log.info("Indexed {}: {} files, {} chunks in {} s ({} old chunks removed)", source.name(), files.size(),
-					chunkCount, (System.currentTimeMillis() - started) / 1000, removed);
+			log.info("Indexed {}: {} files, {} chunks in {} s ({} unchanged files with {} chunks reused, {} old chunks "
+					+ "removed)", source.name(), files.size(), chunkCount, (System.currentTimeMillis() - started) / 1000,
+					reusedFiles, reusedChunks, removed);
 		}
 		catch (Exception ex) {
 			log.error("Indexing {} failed", source.name(), ex);
@@ -249,7 +274,7 @@ public class IngestionService {
 	 * The embedded text starts with a small header (file + symbol). This "contextual" header helps retrieval:
 	 * a method body alone often doesn't mention the class or file it belongs to.
 	 */
-	static Document toDocument(RepoSource source, String run, CodeChunk chunk) {
+	static Document toDocument(RepoSource source, String run, CodeChunk chunk, String fileHash) {
 		StringBuilder text = new StringBuilder("File: ").append(chunk.path()).append('\n');
 		if (chunk.symbol() != null) {
 			text.append("Symbol: ").append(chunk.symbol()).append('\n');
@@ -262,6 +287,9 @@ public class IngestionService {
 		metadata.put("indexRun", run);
 		metadata.put("path", chunk.path());
 		metadata.put("type", chunk.type());
+		if (fileHash != null) {
+			metadata.put("fileHash", fileHash);
+		}
 		if (chunk.symbol() != null) {
 			metadata.put("symbol", chunk.symbol());
 		}
@@ -270,6 +298,21 @@ public class IngestionService {
 			metadata.put("endLine", chunk.endLine());
 		}
 		return new Document(text.toString(), metadata);
+	}
+
+	/**
+	 * What decides whether a file's chunks can be reused: its content, how it is chunked and which model embeds it.
+	 * The path is not part of it; a renamed file is embedded again, since its path is in the embedded text.
+	 */
+	String fingerprint(String content) {
+		try {
+			MessageDigest sha = MessageDigest.getInstance("SHA-256");
+			sha.update((ChunkingService.VERSION + "\n" + embeddingModel + "\n").getBytes(StandardCharsets.UTF_8));
+			return HexFormat.of().formatHex(sha.digest(content.getBytes(StandardCharsets.UTF_8)));
+		}
+		catch (NoSuchAlgorithmException ex) {
+			throw new IllegalStateException("SHA-256 is not available", ex);
+		}
 	}
 
 	/** Returns null for binary or non-UTF-8 files. */

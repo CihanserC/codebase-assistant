@@ -22,7 +22,7 @@ Point it at a Git repository or a local folder. It indexes the code (Java, Kotli
 
 ## Features
 
-- **Index any repo:** a public Git URL (shallow clone) or a local folder. Indexing runs in the background and the UI shows live progress.
+- **Index any repo:** a public Git URL (shallow clone) or a local folder. Indexing runs in the background and the UI shows live progress. A re-index is incremental: a file whose content, chunking and embedding model are unchanged keeps its vectors (they are copied in the database), and the previous index stays searchable until the new one is complete.
 - **Structure-aware chunking:** Java is split by class and method using an AST; Kotlin, C#, TypeScript, JavaScript and Python by type, method and top-level function; Markdown by heading, and OpenAPI specs by endpoint and schema.
 - **Hybrid search:** vector similarity plus PostgreSQL full-text search for identifiers such as `processCreationForm` or `owner_id`, merged with Reciprocal Rank Fusion. Each source shows whether it was found by meaning, by name, or both.
 - **Streaming answers:** tokens appear as they are generated over server-sent events, the sources are shown before the first token, and a stop button cancels generation.
@@ -189,7 +189,7 @@ npm install
 npm run dev
 ```
 
-> **Performance note:** On CPU only, indexing PetClinic (105 files, 559 chunks) takes about 7 minutes and an answer takes 15–60 seconds, depending on whether the model is already loaded. The code graph is ready within seconds, long before the embeddings. A GPU, or a hosted model (next section), makes answers much faster.
+> **Performance note:** On CPU only, indexing PetClinic (105 files, 559 chunks) takes about 7 minutes and an answer takes 15–60 seconds, depending on whether the model is already loaded. The code graph is ready within seconds, long before the embeddings. A re-index only embeds the files that changed, so after a pull it usually takes seconds, not minutes. A GPU, or a hosted model (next section), makes answers much faster.
 
 > **Security note:** This is a single-user tool for your own machine. It has no authentication, and it can index any folder it can read, so the backend and all Docker ports only listen on `127.0.0.1`. Do not expose it to a network as is.
 
@@ -341,7 +341,7 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Answer limits:** token, repetition and time limits on a streamed answer.
 - **Code graph (Java):** inheritance and uses resolved through imports and the same package, nested types, edge weights, test classes, unparsable files.
 - **Overview:** frameworks from build files, endpoints with class-level prefixes in several frameworks, entities and their relations, entry points, and the package metrics and cycles of a small graph.
-- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it) and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
+- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it, and only changed files reach the embedding model) and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
 - **Code graph (Kotlin, C#, TypeScript, JavaScript, Python):** a small project per language, with relative imports, barrel files, nested classes, module nodes, test-file detection, comment and string blanking, and minified or vendored files.
 
 ## Retrieval evaluation

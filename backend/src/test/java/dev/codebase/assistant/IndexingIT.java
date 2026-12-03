@@ -22,7 +22,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
-import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -61,7 +60,7 @@ class IndexingIT {
 	static class FakeEmbeddings {
 
 		@Bean
-		EmbeddingModel embeddingModel() {
+		HashingEmbeddingModel embeddingModel() {
 			return new HashingEmbeddingModel();
 		}
 
@@ -78,6 +77,9 @@ class IndexingIT {
 
 	@Autowired
 	JdbcClient jdbc;
+
+	@Autowired
+	HashingEmbeddingModel embeddings;
 
 	RestClient http;
 
@@ -211,6 +213,44 @@ class IndexingIT {
 	}
 
 	@Test
+	void aReindexEmbedsOnlyTheChangedFiles(@TempDir Path repo) throws Exception {
+		Files.writeString(repo.resolve("orders.md"), "# Orders\n\nOrders are paid by card.");
+		Files.writeString(repo.resolve("refunds.md"), "# Refunds\n\nRefunds take five days.");
+		Files.writeString(repo.resolve("shipping.md"), "# Shipping\n\nParcels leave the warehouse daily.");
+		RepoSource first = indexed(repo);
+		List<String> unchanged = chunkContents(first.id(), first.indexRun()).stream()
+			.filter(content -> content.contains("orders.md") || content.contains("shipping.md"))
+			.toList();
+
+		Files.writeString(repo.resolve("refunds.md"), "# Refunds\n\nRefunds take ten days.");
+		int before = embeddings.embedded.get();
+		RepoSource second = reindexed(first.id());
+		int embeddedTexts = embeddings.embedded.get() - before;
+
+		// The changed file and the repository overview are embedded; the two unchanged files are copied
+		assertThat(second.status()).isEqualTo(SourceStatus.READY);
+		assertThat(unchanged).isNotEmpty();
+		assertThat(embeddedTexts).isEqualTo(chunkCount(first.id(), second.indexRun(), "refunds.md")
+				+ chunkCount(first.id(), second.indexRun(), IngestionService.OVERVIEW_PATH));
+		assertThat(second.chunkCount()).isEqualTo(first.chunkCount())
+			.isEqualTo(chunkCount(first.id(), second.indexRun()))
+			.isEqualTo(chunkCount(first.id(), null));
+		assertThat(chunkContents(first.id(), second.indexRun())).containsAll(unchanged)
+			.anyMatch(content -> content.contains("ten days"))
+			.noneMatch(content -> content.contains("five days"));
+		// A copied chunk keeps its embedding: it is still found
+		assertThat(search("How are orders paid by card?", first.id(), "vector")).extracting(SourceRef::path)
+			.contains("orders.md");
+
+		// Nothing changed: only the overview is embedded
+		before = embeddings.embedded.get();
+		RepoSource third = reindexed(first.id());
+		assertThat(embeddings.embedded.get() - before)
+			.isEqualTo(chunkCount(first.id(), third.indexRun(), IngestionService.OVERVIEW_PATH));
+		assertThat(third.chunkCount()).isEqualTo(second.chunkCount());
+	}
+
+	@Test
 	void deletingASourceRemovesItsChunksGraphAndOverview(@TempDir Path repo) throws Exception {
 		writeSpringProject(repo);
 		RepoSource source = indexed(repo);
@@ -268,6 +308,22 @@ class IndexingIT {
 			.retrieve()
 			.body(new ParameterizedTypeReference<List<SourceRef>>() {
 			});
+	}
+
+	private int chunkCount(long sourceId, String run, String path) {
+		return jdbc.sql("""
+				SELECT count(*) FROM vector_store
+				WHERE metadata->>'sourceId' = ? AND metadata->>'indexRun' = ? AND metadata->>'path' = ?""")
+			.params(String.valueOf(sourceId), run, path)
+			.query(Integer.class)
+			.single();
+	}
+
+	private List<String> chunkContents(long sourceId, String run) {
+		return jdbc.sql("SELECT content FROM vector_store WHERE metadata->>'sourceId' = ? AND metadata->>'indexRun' = ?")
+			.params(String.valueOf(sourceId), run)
+			.query(String.class)
+			.list();
 	}
 
 	/** The chunks of a source, or of one of its runs. */
