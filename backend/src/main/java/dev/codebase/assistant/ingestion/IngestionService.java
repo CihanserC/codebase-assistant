@@ -27,8 +27,10 @@ import dev.codebase.assistant.ingestion.RepoLoader.FileList;
 import dev.codebase.assistant.ingestion.RepoLoader.Workspace;
 import dev.codebase.assistant.ingestion.chunking.ChunkingService;
 import dev.codebase.assistant.ingestion.chunking.CodeChunk;
+import dev.codebase.assistant.calls.CallTrees;
 import dev.codebase.assistant.overview.EndpointChains;
 import dev.codebase.assistant.overview.Overview;
+import dev.codebase.assistant.overview.Overview.Endpoint;
 import dev.codebase.assistant.overview.OverviewAnalyzer;
 import dev.codebase.assistant.overview.OverviewRepository;
 import dev.codebase.assistant.source.RepoSource;
@@ -152,7 +154,7 @@ public class IngestionService {
 			if (overview != null) {
 				// One more chunk that answers "what is this project?", "which endpoints?", "what is the data model?"
 				for (CodeChunk chunk : chunking.fit(new CodeChunk(OVERVIEW_PATH, "overview", "Repository overview", null,
-						null, OverviewAnalyzer.describe(source.name(), overview, endpointChains(sourceId, overview))))) {
+						null, OverviewAnalyzer.describe(source.name(), overview, endpointRoutes(sourceId, overview))))) {
 					batch.add(toDocument(source, run, chunk, null));
 				}
 			}
@@ -272,15 +274,31 @@ public class IngestionService {
 	}
 
 	/** From the graph just stored; null (endpoints without chains) when it cannot be read. */
-	private List<EndpointChains.Step> endpointChains(long sourceId, Overview overview) {
+	private List<List<String>> endpointRoutes(long sourceId, Overview overview) {
 		try {
-			return EndpointChains.of(overview, graphs.nodes(sourceId, false), graphs.edges(sourceId, false));
+			List<Endpoint> endpoints = overview.endpoints();
+			// Method by method where the call graph knows the handler (Java), else type by type
+			List<CallTrees.Step> methodRoutes = new CallTrees(callGraphs.load(sourceId)).routes(endpoints);
+			List<EndpointChains.Step> typeChains = EndpointChains.of(overview, graphs.nodes(sourceId, false),
+					graphs.edges(sourceId, false));
+			List<List<String>> routes = new ArrayList<>();
+			for (int i = 0; i < endpoints.size(); i++) {
+				CallTrees.Step route = methodRoutes.get(i);
+				EndpointChains.Step chain = typeChains.get(i);
+				routes.add(route != null && !route.children().isEmpty()
+						? CallTrees.describeRoute(endpoints.get(i), route, ROUTE_LINES)
+						: chain != null ? EndpointChains.describe(endpoints.get(i), chain, ROUTE_LINES) : null);
+			}
+			return routes;
 		}
 		catch (RuntimeException ex) {
-			log.warn("Could not trace the endpoints through the graph: {}", ex.getMessage());
+			log.warn("Could not trace the endpoints through the code: {}", ex.getMessage());
 			return null;
 		}
 	}
+
+	/** Lines per endpoint in the overview chunk: one per path of its route. */
+	private static final int ROUTE_LINES = 3;
 
 	/** The path of the overview chunk; not a file, so the UI shows no file link for it. */
 	public static final String OVERVIEW_PATH = "(repository overview)";

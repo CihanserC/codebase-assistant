@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 import dev.codebase.assistant.graph.CallGraphBuilder.Call;
 import dev.codebase.assistant.graph.CallGraphBuilder.CallGraph;
@@ -117,7 +119,8 @@ public class CallTrees {
 		int limit = Math.max(1, Math.min(MAX_DEPTH, depth));
 		Method method = methods.get(id);
 		Step callers = callers(method, "root", null, 0, 0, limit, includeTests, new HashSet<>(), new LinkedHashSet<>());
-		Step callees = callees(method, "root", 0, 0, limit, includeTests, new HashSet<>(), new LinkedHashSet<>());
+		Step callees = callees(method, "root", 0, 0, limit, includeTests, m -> false, new HashSet<>(),
+				new LinkedHashSet<>());
 
 		// What the change reaches: the method itself (a handler is its own endpoint) and every method whose calls
 		// lead here
@@ -141,6 +144,65 @@ public class CallTrees {
 			.map(CallTrees::ref)
 			.toList();
 		return new Impact(ref(method), callers, callees, affected, tests);
+	}
+
+	/** Steps after the handler method that a route shows: controller -> service -> repository. */
+	static final int ROUTE_DEPTH = 3;
+
+	/** Getters, setters and Object's methods: every route has them, and they tell nothing about its way. */
+	private static final Pattern ACCESSOR = Pattern.compile("(?:get|set|is|has)[A-Z]\\w*|toString|equals|hashCode");
+
+	/**
+	 * The route of each endpoint method by method: what its handler method calls, and so on, without accessors and
+	 * tests. Null for an endpoint whose handler is not a method of the call graph (another language, an inline
+	 * handler). In the order of the endpoints.
+	 */
+	public List<Step> routes(List<Endpoint> endpoints) {
+		Map<String, List<Method>> byPath = new HashMap<>();
+		methods.values().forEach(method -> byPath.computeIfAbsent(method.path(), key -> new ArrayList<>()).add(method));
+		List<Step> routes = new ArrayList<>();
+		for (Endpoint endpoint : endpoints) {
+			Method handler = byPath.getOrDefault(endpoint.file(), List.of())
+				.stream()
+				.filter(method -> isHandler(method, endpoint))
+				.findFirst()
+				.orElse(null);
+			routes.add(handler == null ? null
+					: callees(handler, "root", 0, 0, ROUTE_DEPTH, false, CallTrees::isAccessor, new HashSet<>(),
+							new LinkedHashSet<>()));
+		}
+		return routes;
+	}
+
+	static boolean isAccessor(Method method) {
+		return ACCESSOR.matcher(method.name()).matches();
+	}
+
+	/**
+	 * "POST /owners/new -> OwnerController.processCreationForm -> OwnerRepository.save", one line per path through
+	 * the route, at most maxLines.
+	 */
+	public static List<String> describeRoute(Endpoint endpoint, Step route, int maxLines) {
+		List<String> lines = new ArrayList<>();
+		walk(route, endpoint.method() + " " + endpoint.path() + " -> " + label(route.method()), lines, maxLines);
+		return lines;
+	}
+
+	private static void walk(Step step, String prefix, List<String> lines, int maxLines) {
+		if (lines.size() >= maxLines) {
+			return;
+		}
+		if (step.children().isEmpty()) {
+			lines.add(prefix);
+			return;
+		}
+		for (Step child : step.children()) {
+			walk(child, prefix + " -> " + label(child.method()), lines, maxLines);
+		}
+	}
+
+	private static String label(MethodRef method) {
+		return method.name().startsWith("new ") ? method.name() : method.type() + "." + method.name();
 	}
 
 	private Step callers(Method method, String via, String through, int line, int count, int depthLeft,
@@ -184,7 +246,7 @@ public class CallTrees {
 	}
 
 	private Step callees(Method method, String via, int line, int count, int depthLeft, boolean includeTests,
-			Set<String> expanded, Set<String> onPath) {
+			Predicate<Method> hide, Set<String> expanded, Set<String> onPath) {
 		boolean repeated = !via.equals("root") && expanded.contains(method.id());
 		List<Step> children = new ArrayList<>();
 		if (!repeated && depthLeft > 0) {
@@ -195,21 +257,22 @@ public class CallTrees {
 				Method target = methods.get(implementation);
 				if (target != null && !onPath.contains(target.id()) && (includeTests || !target.test())
 						&& children.size() < MAX_CHILDREN) {
-					children.add(callees(target, "implemented-by", 0, 0, depthLeft, includeTests, expanded, onPath));
+					children.add(callees(target, "implemented-by", 0, 0, depthLeft, includeTests, hide, expanded,
+							onPath));
 				}
 			}
 			List<Call> calls = new ArrayList<>(calleesOf.getOrDefault(method.id(), List.of()));
 			calls.sort(Comparator.comparingInt(Call::line));
 			for (Call call : calls) {
 				Method callee = methods.get(call.callee());
-				if (callee == null || onPath.contains(callee.id()) || (!includeTests && callee.test())) {
+				if (callee == null || onPath.contains(callee.id()) || (!includeTests && callee.test()) || hide.test(callee)) {
 					continue;
 				}
 				if (children.size() == MAX_CHILDREN) {
 					break;
 				}
-				children.add(callees(callee, "calls", call.line(), call.count(), depthLeft - 1, includeTests, expanded,
-						onPath));
+				children.add(callees(callee, "calls", call.line(), call.count(), depthLeft - 1, includeTests, hide,
+						expanded, onPath));
 			}
 			onPath.remove(method.id());
 		}

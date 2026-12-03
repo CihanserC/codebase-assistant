@@ -122,7 +122,7 @@ The other views suit other questions: **Classes** is a force-directed map of eve
 ### An overview without the model
 The Overview tab is built from conventions, not from the LLM, so it is ready within seconds of indexing and never makes anything up. Build files name the frameworks (`spring-boot-starter-web` -> Spring Boot, `fastapi`, `@nestjs/core`); endpoints are found by each framework's annotations, decorators or router calls, with class-level prefixes such as `@RequestMapping("/owners")` joined to the method paths; entities come from JPA annotations (through the Java AST), `CREATE TABLE` statements, Django, SQLAlchemy and Prisma models and the `DbSet<>` properties of a DbContext. Like the graph readers, these are patterns: a path assembled at run time is not found.
 
-An endpoint's route starts at its handler's type and follows the code graph: the types it uses, and from an interface to the classes that implement it, up to three steps deep, stopping at entities. The graph only knows that `OwnerController` uses both `OwnerRepository` and `PetTypeRepository`, so the first step is narrowed by reading the handler method itself (Java, Kotlin, C#, TypeScript, JavaScript): the fields it calls (`owners.save(owner)` with a field `OwnerRepository owners`), its parameter types and the types it names. Deeper steps are type-level. The routes are also written into the overview chunk (`POST /owners/new -> OwnerController#processCreationForm -> OwnerRepository -> Owner`), so the chat can answer "what does this endpoint touch?".
+An endpoint's route starts at its handler's type and follows the code graph: the types it uses, and from an interface to the classes that implement it, up to three steps deep, stopping at entities. The graph only knows that `OwnerController` uses both `OwnerRepository` and `PetTypeRepository`, so the first step is narrowed by reading the handler method itself (Java, Kotlin, C#, TypeScript, JavaScript): the fields it calls (`owners.save(owner)` with a field `OwnerRepository owners`), its parameter types and the types it names. Deeper steps are type-level. In a Java repository the route goes method by method instead, from the handler method along the call graph (below), with getters and setters left out: `GET /owners -> OwnerController.processFindForm -> OwnerController.findPaginatedForOwnersLastName -> OwnerRepository.findByLastNameStartingWith`. The type-level route stays for the other languages. The routes are also written into the overview chunk, method by method where the call graph has the handler, so the chat can answer "what does this endpoint touch?".
 
 The structure metrics use Robert C. Martin's package metrics on the code graph: afferent (Ca) and efferent (Ce) coupling, instability `I = Ce / (Ca + Ce)`, abstractness `A` and the distance from the main sequence `D = |A + I - 1|`. Package cycles are the strongly connected components of the package graph. A repository indexed before the overview existed gets one from **Rebuild graph**, without re-embedding.
 
@@ -297,6 +297,7 @@ An answer that hits one of the limits ends with a short note saying so.
 | `GET` | `/api/sources/{id}/graph/locate?path=...` | The types declared in a file |
 | `POST` | `/api/sources/{id}/graph/rebuild` | Build the graph again from the files, without re-embedding (`409` while indexing) |
 | `GET` | `/api/sources/{id}/calls/methods?q=save` | Methods of the call graph (Java) whose name or `Type.name` contains `q` |
+| `GET` | `/api/sources/{id}/calls/routes` | The route of each endpoint of the overview, method by method (`null` where the handler is not in the call graph) |
 | `GET` | `/api/sources/{id}/calls/impact?method=...&depth=3` | Who calls the method and what it calls (as trees), and the endpoints and tests a change to it reaches |
 | `GET`, `PUT`, `DELETE` | `/api/sources/{id}/architecture` | The architecture rules in effect and their violations; `PUT {"rules": "<yaml>"}` saves the repository's own rules (`400` with the reason when they cannot be read), `DELETE` goes back to the defaults |
 | `GET` | `/api/sources/{id}/overview` | Languages, frameworks, entry points, endpoints and data model (`overview` is `null` until indexed or rebuilt), plus structure metrics from the code graph |
@@ -406,6 +407,7 @@ The hybrid search only changes questions that name identifiers: "Where is `findP
 - [x] The route of each endpoint through the code: controller -> service -> repository -> entity
 - [x] Architecture rules with a report of the references that break them
 - [x] Call graph for Java: callers, callees and the reach of a change
+- [x] Endpoint routes method by method (Java)
 - [ ] Call graph for Kotlin, C#, TypeScript and Python
 - [ ] Grafana dashboard for the metrics
 - [ ] Code graph for Go, Rust, PHP, Ruby and Swift, and for Kotlin files with only top-level functions

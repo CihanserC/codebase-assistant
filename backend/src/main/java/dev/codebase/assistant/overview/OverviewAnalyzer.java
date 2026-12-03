@@ -218,10 +218,11 @@ public class OverviewAnalyzer {
 	}
 
 	/**
-	 * @param chains what each endpoint goes through (see {@link EndpointChains}), in the order of the endpoints; null
-	 * to list the endpoints with their handlers only
+	 * @param routes for each endpoint, in the order of the endpoints, the lines that describe its way through the code
+	 * ("POST /owners/new -> OwnerController.processCreationForm -> OwnerRepository.save"); null, or a null element,
+	 * to list an endpoint with its handler only
 	 */
-	public static String describe(String repositoryName, Overview overview, List<EndpointChains.Step> chains) {
+	public static String describe(String repositoryName, Overview overview, List<List<String>> routes) {
 		StringBuilder text = new StringBuilder("Repository overview of ").append(repositoryName).append("\n\n");
 		if (!overview.languages().isEmpty()) {
 			text.append("Languages: ")
@@ -249,12 +250,12 @@ public class OverviewAnalyzer {
 		}
 		if (!overview.endpoints().isEmpty()) {
 			text.append("\nHTTP endpoints (").append(overview.endpoints().size())
-				.append(chains == null ? "" : ", with the types each one goes through").append("):\n");
+				.append(routes == null ? "" : ", with what each one goes through").append("):\n");
 			for (int i = 0; i < Math.min(60, overview.endpoints().size()); i++) {
 				Endpoint e = overview.endpoints().get(i);
-				EndpointChains.Step chain = chains == null || i >= chains.size() ? null : chains.get(i);
-				List<String> lines = chain == null ? List.of(e.method() + " " + e.path() + " -> " + e.handler())
-						: EndpointChains.describe(e, chain, 3);
+				List<String> route = routes == null || i >= routes.size() ? null : routes.get(i);
+				List<String> lines = route == null || route.isEmpty()
+						? List.of(e.method() + " " + e.path() + " -> " + e.handler()) : route;
 				lines.forEach(line -> text.append(line).append('\n'));
 			}
 		}

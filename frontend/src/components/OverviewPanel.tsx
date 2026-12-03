@@ -255,7 +255,24 @@ function Endpoints({
   // Indexes into overview.endpoints, so a row stays open while the filter changes
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set())
   const lineMap = useLineMap(source)
+  // Method by method where the call graph has the handler (Java); the type-level chain elsewhere
+  const hasCallGraph = overview.languages.some((l) => l.name === 'Java') && overview.endpoints.length > 0
+  const routesKey = `${source.id}|${source.graphBuiltAt}`
+  const [methodRoutes, setMethodRoutes] = useState<{ key: string; routes: (CallStep | null)[] } | null>(null)
+  useEffect(() => {
+    if (!hasCallGraph) return
+    let cancelled = false
+    calls
+      .routes(source.id)
+      .then((routes) => !cancelled && setMethodRoutes({ key: routesKey, routes }))
+      .catch(() => !cancelled && setMethodRoutes({ key: routesKey, routes: [] }))
+    return () => {
+      cancelled = true
+    }
+  }, [hasCallGraph, routesKey, source.id])
+  const entityNames = useMemo(() => new Set(overview.entities.map((e) => e.name)), [overview.entities])
   if (overview.endpoints.length === 0) return null
+  const currentRoutes = methodRoutes?.key === routesKey ? methodRoutes.routes : []
   const needle = query.trim().toLowerCase()
   const shown = overview.endpoints
     .map((endpoint, index) => ({ endpoint, index }))
@@ -293,14 +310,15 @@ function Endpoints({
           <tbody>
             {shown.map(({ endpoint: e, index }) => {
               // A handler that reaches no other type of the repository has no route to show
-              const chain = chains[index]?.children.length ? chains[index] : null
+              const methodRoute = currentRoutes[index]?.children.length ? currentRoutes[index] : null
+              const chain = methodRoute ? null : chains[index]?.children.length ? chains[index] : null
               const expanded = open.has(index)
               const routeId = `route-${index}`
               return (
                 <Fragment key={index}>
                   <tr className={expanded ? 'open' : undefined}>
                     <td className="toggle-cell">
-                      {chain && (
+                      {(methodRoute || chain) && (
                         <button
                           className="icon-button chevron"
                           aria-expanded={expanded}
@@ -332,6 +350,24 @@ function Endpoints({
                       </button>
                     </td>
                   </tr>
+                  {methodRoute && expanded && (
+                    <tr className="route-row" id={routeId}>
+                      <td colSpan={6}>
+                        <p className="muted-note">
+                          What {methodRoute.method.name} calls, method by method; getters and setters are left out.
+                        </p>
+                        <ul className="route" aria-label={`Route of ${e.method} ${e.path}`}>
+                          <CallStop
+                            step={methodRoute}
+                            direction="callees"
+                            source={source}
+                            lineMap={lineMap}
+                            entities={entityNames}
+                          />
+                        </ul>
+                      </td>
+                    </tr>
+                  )}
                   {chain && expanded && (
                     <tr className="route-row" id={routeId}>
                       <td colSpan={6}>
@@ -636,7 +672,8 @@ function Calls({ source, onAsk }: { source: RepoSource; onAsk: (q: string) => vo
             <li key={method.id}>
               <button className="method-result" onClick={() => open(method.id)}>
                 <span className="mono">
-                  {method.type}.<strong>{method.signature}</strong>
+                  {method.name.startsWith('new ') ? '' : `${method.type}.`}
+                  <strong>{method.signature}</strong>
                 </span>
                 {!method.declared && <span className="match-badge">library</span>}
                 {method.test && <span className="match-badge">test</span>}
@@ -751,19 +788,27 @@ function Calls({ source, onAsk }: { source: RepoSource; onAsk: (q: string) => vo
   )
 }
 
-/** A method of a call tree; its name opens it as the new centre */
+/** "OwnerRepository.save(?)"; a constructor is already named after its type: "new Owner(String)" */
+const methodLabel = (m: MethodRef) => (m.name.startsWith('new ') ? m.signature : `${m.type}.${m.signature}`)
+
+/**
+ * A method of a call tree or an endpoint's route. With onOpen its name opens it as the new centre; with entities a
+ * method of an entity carries a badge.
+ */
 function CallStop({
   step,
   direction,
   source,
   lineMap,
   onOpen,
+  entities,
 }: {
   step: CallStep
   direction: 'callers' | 'callees'
   source: RepoSource
   lineMap: LineMap | null
-  onOpen: (id: string) => void
+  onOpen?: (id: string) => void
+  entities?: ReadonlySet<string>
 }) {
   const line = lineMap?.lineOf(step.method.path) ?? null
   const m = step.method
@@ -771,9 +816,21 @@ function CallStop({
     <li className={`stop${step.children.length > 0 ? ' branch' : ''}`}>
       <div className="stop-label">
         {line ? <LineBullet line={line} small /> : <span className="stop-dot" aria-hidden="true" />}
-        <button className="link-button mono stop-name" title={`Show the calls of ${m.type}.${m.name}`} onClick={() => onOpen(m.id)}>
-          {m.type}.{m.signature}
-        </button>
+        {onOpen ? (
+          <button
+            className="link-button mono stop-name"
+            title={`Show the calls of ${m.type}.${m.name}`}
+            onClick={() => onOpen(m.id)}
+          >
+            {methodLabel(m)}
+          </button>
+        ) : (
+          <span className="mono stop-name">
+            {methodLabel(m)}
+          </span>
+        )}
+        {step.via === 'root' && entities && <span className="match-badge">handler</span>}
+        {entities?.has(m.type) && <span className="match-badge entity">entity</span>}
         {step.via === 'implemented-by' && <span className="match-badge">implementation</span>}
         {step.through && <span className="match-badge">via {step.through}</span>}
         {step.count > 1 && <span className="match-badge">×{step.count}</span>}
@@ -797,6 +854,7 @@ function CallStop({
               source={source}
               lineMap={lineMap}
               onOpen={onOpen}
+              entities={entities}
             />
           ))}
         </ul>

@@ -2900,3 +2900,11 @@ summary.rule-head:focus-visible {
 .impact-reach p {
   overflow-wrap: anywhere;
 }
+
+/* A long method name breaks within itself rather than leaving its stop, on a phone */
+.stop-label > .stop-name {
+  flex: 0 1 auto;
+  max-width: calc(100% - 28px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

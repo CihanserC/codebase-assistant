@@ -349,6 +349,8 @@ export const calls = {
     request<MethodRef[]>(
       `/api/sources/${sourceId}/calls/methods?${new URLSearchParams({ q, tests: String(tests), limit: '12' })}`,
     ),
+  /** One route per endpoint of the overview, method by method; null where the handler is not in the call graph */
+  routes: (sourceId: number) => request<(CallStep | null)[]>(`/api/sources/${sourceId}/calls/routes`),
   impact: (sourceId: number, method: string, depth: number, tests: boolean) =>
     request<Impact>(
       `/api/sources/${sourceId}/calls/impact?${new URLSearchParams({ method, depth: String(depth), tests: String(tests) })}`,

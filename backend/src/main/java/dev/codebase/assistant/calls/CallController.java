@@ -4,6 +4,7 @@ import java.util.List;
 
 import dev.codebase.assistant.calls.CallTrees.Impact;
 import dev.codebase.assistant.calls.CallTrees.MethodRef;
+import dev.codebase.assistant.calls.CallTrees.Step;
 import dev.codebase.assistant.graph.CallRepository;
 import dev.codebase.assistant.overview.Overview.Endpoint;
 import dev.codebase.assistant.overview.OverviewRepository;
@@ -53,6 +54,17 @@ public class CallController {
 		}
 		List<Endpoint> endpoints = overviews.find(id).map(stored -> stored.overview().endpoints()).orElse(List.of());
 		return trees.impact(method, depth, tests, endpoints);
+	}
+
+	/**
+	 * The route of each endpoint of the overview through the code, method by method, in the order of the
+	 * endpoints; null where the handler is not a method of the call graph. Empty without an overview.
+	 */
+	@GetMapping("/routes")
+	public List<Step> routes(@PathVariable long id) {
+		requireSource(id);
+		List<Endpoint> endpoints = overviews.find(id).map(stored -> stored.overview().endpoints()).orElse(List.of());
+		return endpoints.isEmpty() ? List.of() : new CallTrees(calls.load(id)).routes(endpoints);
 	}
 
 	private void requireSource(long id) {

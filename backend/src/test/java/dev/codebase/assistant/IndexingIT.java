@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import dev.codebase.assistant.architecture.ArchitectureController.ArchitectureView;
+import dev.codebase.assistant.calls.CallTrees;
 import dev.codebase.assistant.calls.CallTrees.Impact;
 import dev.codebase.assistant.calls.CallTrees.MethodRef;
 import dev.codebase.assistant.chat.ChatService.SourceRef;
@@ -142,11 +143,21 @@ class IndexingIT {
 			.singleElement()
 			.satisfies(repository -> assertThat(repository.children()).extracting(EndpointChains.Step::name)
 				.containsExactly("Owner"));
-		// ... and in the overview chunk the chat model reads
+		// Method by method, from the call graph
+		List<CallTrees.Step> routes = http.get()
+			.uri("/api/sources/{id}/calls/routes", source.id())
+			.retrieve()
+			.body(new ParameterizedTypeReference<List<CallTrees.Step>>() {
+			});
+		assertThat(routes).hasSameSizeAs(view.overview().endpoints());
+		assertThat(routes.get(create).method().name()).isEqualTo("processCreationForm");
+		assertThat(routes.get(create).children()).extracting(step -> step.method().type() + "." + step.method().name())
+			.containsExactly("OwnerRepository.save");
+		// ... and in the overview chunk the chat model reads, method by method where the call graph has the handler
 		assertThat(jdbc.sql("SELECT content FROM vector_store WHERE metadata->>'sourceId' = ? AND metadata->>'path' = ?")
 			.params(String.valueOf(source.id()), IngestionService.OVERVIEW_PATH)
 			.query(String.class)
-			.single()).contains("POST /owners/new -> OwnerController#processCreationForm -> OwnerRepository -> Owner");
+			.single()).contains("POST /owners/new -> OwnerController.processCreationForm -> OwnerRepository.save");
 	}
 
 	@Test

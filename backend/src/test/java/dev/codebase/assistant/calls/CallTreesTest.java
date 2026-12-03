@@ -81,6 +81,34 @@ class CallTreesTest {
 	}
 
 	@Test
+	void anEndpointsRouteFollowsItsHandlerMethodWithoutAccessors() {
+		CallTrees withGetter = new CallTrees(new CallGraph(
+				List.of(method("web.OwnerController", "create(Owner)", CONTROLLER, false),
+						method("owner.Owner", "getName()", "src/owner/Owner.java", false),
+						method("owner.OwnerService", "register(Owner)", "src/owner/OwnerService.java", false),
+						method("owner.DefaultOwnerService", "register(Owner)", "src/owner/DefaultOwnerService.java", false),
+						new Method("owner.OwnerRepository#save(?)", "owner.OwnerRepository", "save", "save(?)",
+								"src/owner/OwnerRepository.java", 0, 0, false, false)),
+				List.of(call("web.OwnerController#create(Owner)", "owner.Owner#getName()", 20),
+						call("web.OwnerController#create(Owner)", "owner.OwnerService#register(Owner)", 21),
+						call("owner.DefaultOwnerService#register(Owner)", "owner.OwnerRepository#save(?)", 8)),
+				List.of(new MethodOverride("owner.DefaultOwnerService#register(Owner)",
+						"owner.OwnerService#register(Owner)"))));
+
+		List<Step> routes = withGetter.routes(endpoints);
+
+		// The handler of GET /owners (list) is not in this graph; the other file's handler neither
+		assertThat(routes).hasSize(3);
+		assertThat(routes.get(1)).isNull();
+		assertThat(routes.get(2)).isNull();
+		Step create = routes.get(0);
+		assertThat(create.method().name()).isEqualTo("create");
+		assertThat(CallTrees.describeRoute(endpoints.get(0), create, 5)).containsExactly(
+				"POST /owners/new -> OwnerController.create -> OwnerService.register -> DefaultOwnerService.register"
+						+ " -> OwnerRepository.save");
+	}
+
+	@Test
 	void calleesGoFromAnInterfaceToItsImplementations() {
 		Impact impact = trees.impact("web.OwnerController#create(Owner)", 4, false, endpoints);
 
