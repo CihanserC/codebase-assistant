@@ -28,6 +28,7 @@ import dev.codebase.assistant.ingestion.RepoLoader.Workspace;
 import dev.codebase.assistant.ingestion.chunking.ChunkingService;
 import dev.codebase.assistant.ingestion.chunking.CodeChunk;
 import dev.codebase.assistant.calls.CallTrees;
+import dev.codebase.assistant.calls.TextCallExtractor;
 import dev.codebase.assistant.overview.EndpointChains;
 import dev.codebase.assistant.overview.Overview;
 import dev.codebase.assistant.overview.Overview.Endpoint;
@@ -74,6 +75,8 @@ public class IngestionService {
 	private final GraphExtractors graphExtractors = new GraphExtractors();
 
 	private final JavaCallExtractor callExtractor = new JavaCallExtractor();
+
+	private final TextCallExtractor textCallExtractor = new TextCallExtractor();
 
 	private final CallRepository callGraphs;
 
@@ -251,16 +254,20 @@ public class IngestionService {
 		}
 	}
 
-	/** The calls between methods (Java only, for now); like the graph, a failure is logged and leaves no calls. */
+	/** The calls between methods (Java through its AST, the other languages from their text); like the graph, a failure
+	 * is logged and leaves no calls. */
 	private void buildCalls(long sourceId, Path root, List<Path> files, GraphBuilder types) {
 		try {
 			CallGraphBuilder builder = new CallGraphBuilder(types);
 			for (Path file : files) {
 				String path = relativePath(root, file);
-				if (path.endsWith(".java")) {
+				boolean java = path.endsWith(".java");
+				if (java || textCallExtractor.supports(path)) {
 					String content = readText(file);
 					if (content != null) {
-						builder.add(callExtractor.extract(path, content));
+						// The other languages need the file's types, which the graph's reader gives again
+						builder.add(java ? callExtractor.extract(path, content)
+								: textCallExtractor.extract(path, content, graphExtractors.extract(path, content)));
 					}
 				}
 			}

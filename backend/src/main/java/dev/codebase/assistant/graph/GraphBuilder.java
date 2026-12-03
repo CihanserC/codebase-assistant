@@ -38,6 +38,11 @@ public class GraphBuilder {
 		fileTypes.forEach(type -> types.putIfAbsent(type.fqn(), type));
 	}
 
+	/** Every type of the repository. */
+	java.util.Collection<TypeInfo> all() {
+		return types.values();
+	}
+
 	/** A type of the repository by its fully qualified name; null for anything else. */
 	TypeInfo type(String fqn) {
 		return types.get(fqn);

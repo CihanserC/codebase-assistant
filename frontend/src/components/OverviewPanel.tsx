@@ -31,6 +31,11 @@ interface Props {
 
 type Entity = Overview['entities'][number]
 
+/** The languages the call graph reads (see TextCallExtractor and JavaCallExtractor) */
+const CALL_GRAPH_LANGUAGES = new Set(['Java', 'Kotlin', 'C#', 'TypeScript', 'JavaScript', 'Python'])
+
+const hasCallGraph = (overview: Overview) => overview.languages.some((l) => CALL_GRAPH_LANGUAGES.has(l.name))
+
 /**
  * What a repository is made of, at a glance: its stack, where it starts, its HTTP endpoints, its data model and
  * the structure of its code graph. Everything here is read from the files, without a model.
@@ -88,7 +93,7 @@ export default function OverviewPanel({ source, theme, onAsk, onSourcesChanged }
           }}
         />
       )}
-      {view.overview?.languages.some((l) => l.name === 'Java') && <Calls source={source} onAsk={onAsk} />}
+      {view.overview && hasCallGraph(view.overview) && <Calls source={source} onAsk={onAsk} />}
       {view.metrics.types > 0 && <ArchitectureRules source={source} onAsk={onAsk} />}
       <Structure view={view} source={source} onAsk={onAsk} />
     </main>
@@ -256,11 +261,11 @@ function Endpoints({
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set())
   const lineMap = useLineMap(source)
   // Method by method where the call graph has the handler (Java); the type-level chain elsewhere
-  const hasCallGraph = overview.languages.some((l) => l.name === 'Java') && overview.endpoints.length > 0
+  const withRoutes = hasCallGraph(overview) && overview.endpoints.length > 0
   const routesKey = `${source.id}|${source.graphBuiltAt}`
   const [methodRoutes, setMethodRoutes] = useState<{ key: string; routes: (CallStep | null)[] } | null>(null)
   useEffect(() => {
-    if (!hasCallGraph) return
+    if (!withRoutes) return
     let cancelled = false
     calls
       .routes(source.id)
@@ -269,7 +274,7 @@ function Endpoints({
     return () => {
       cancelled = true
     }
-  }, [hasCallGraph, routesKey, source.id])
+  }, [withRoutes, routesKey, source.id])
   const entityNames = useMemo(() => new Set(overview.entities.map((e) => e.name)), [overview.entities])
   if (overview.endpoints.length === 0) return null
   const currentRoutes = methodRoutes?.key === routesKey ? methodRoutes.routes : []
@@ -658,7 +663,8 @@ function Calls({ source, onAsk }: { source: RepoSource; onAsk: (q: string) => vo
         </label>
       </div>
       <p className="muted-note">
-        Who calls a method, what it calls, and what a change to it reaches. Java only; a call through an interface counts
+        Who calls a method, what it calls, and what a change to it reaches. Java is read from its syntax tree, the other
+        languages from their text; a call through an interface counts
         for every implementation.
       </p>
       <label className="check">
