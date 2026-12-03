@@ -60,7 +60,8 @@ class IngestionServiceTest {
 				null, "old", 0, null, "run-0", null, false);
 		when(sources.findById(ID)).thenReturn(Optional.of(previous));
 		ingestion = new IngestionService(sources, new RepoLoader(), new ChunkingService(), vectorStore, chunks,
-				mock(GraphRepository.class), mock(CallRepository.class), mock(OverviewRepository.class), 100, 100_000, "nomic-embed-text");
+				mock(GraphRepository.class), mock(CallRepository.class), mock(OverviewRepository.class), new io.micrometer.core.instrument.simple.SimpleMeterRegistry(), 100, 100_000,
+				"nomic-embed-text");
 	}
 
 	@Test
@@ -135,7 +136,8 @@ class IngestionServiceTest {
 	@Test
 	void theFingerprintChangesWithTheContentAndTheEmbeddingModel() {
 		IngestionService otherModel = new IngestionService(sources, new RepoLoader(), new ChunkingService(), vectorStore,
-				chunks, mock(GraphRepository.class), mock(CallRepository.class), mock(OverviewRepository.class), 100, 100_000, "mxbai-embed-large");
+				chunks, mock(GraphRepository.class), mock(CallRepository.class), mock(OverviewRepository.class), new io.micrometer.core.instrument.simple.SimpleMeterRegistry(), 100, 100_000,
+				"mxbai-embed-large");
 
 		assertThat(ingestion.fingerprint("a")).isEqualTo(ingestion.fingerprint("a"))
 			.isNotEqualTo(ingestion.fingerprint("b"))

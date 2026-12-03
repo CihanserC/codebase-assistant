@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import dev.codebase.assistant.graph.CallGraphBuilder;
 import dev.codebase.assistant.graph.CallGraphBuilder.CallGraph;
@@ -37,6 +38,8 @@ import dev.codebase.assistant.overview.OverviewRepository;
 import dev.codebase.assistant.source.RepoSource;
 import dev.codebase.assistant.syntax.TreeSitter;
 import dev.codebase.assistant.source.SourceRepository;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -81,6 +84,8 @@ public class IngestionService {
 
 	private final CallRepository callGraphs;
 
+	private final MeterRegistry meters;
+
 	private final int maxFiles;
 
 	private final long maxFileBytes;
@@ -90,7 +95,7 @@ public class IngestionService {
 
 	public IngestionService(SourceRepository sources, RepoLoader loader, ChunkingService chunking,
 			VectorStore vectorStore, ChunkRepository chunks, GraphRepository graphs, CallRepository callGraphs,
-			OverviewRepository overviews,
+			OverviewRepository overviews, MeterRegistry meters,
 			@Value("${assistant.ingestion.max-files}") int maxFiles,
 			@Value("${assistant.ingestion.max-file-bytes}") long maxFileBytes,
 			@Value("${spring.ai.ollama.embedding.model:}") String embeddingModel) {
@@ -102,6 +107,7 @@ public class IngestionService {
 		this.graphs = graphs;
 		this.callGraphs = callGraphs;
 		this.overviews = overviews;
+		this.meters = meters;
 		this.maxFiles = maxFiles;
 		this.maxFileBytes = maxFileBytes;
 		this.embeddingModel = embeddingModel;
@@ -194,12 +200,17 @@ public class IngestionService {
 			}
 			sources.markReady(sourceId, run, files.size(), chunkCount);
 			int removed = chunks.deleteOtherRuns(sourceId, run);
+			record("ready", started);
+			// How much of the index a run had to embed, and how much the incremental index spared
+			meters.counter("assistant.indexing.chunks", "kind", "embedded").increment(chunkCount - reusedChunks);
+			meters.counter("assistant.indexing.chunks", "kind", "reused").increment(reusedChunks);
 			log.info("Indexed {}: {} files, {} chunks in {} s ({} unchanged files with {} chunks reused, {} old chunks "
 					+ "removed)", source.name(), files.size(), chunkCount, (System.currentTimeMillis() - started) / 1000,
 					reusedFiles, reusedChunks, removed);
 		}
 		catch (Exception ex) {
 			log.error("Indexing {} failed", source.name(), ex);
+			record("failed", started);
 			try {
 				chunks.deleteRun(sourceId, run);
 			}
@@ -209,6 +220,15 @@ public class IngestionService {
 			// The previous index (if any) is still live, so its numbers are shown
 			sources.markFailed(sourceId, ex.getMessage(), source.fileCount(), source.chunkCount(), source.commitSha());
 		}
+	}
+
+	/** How long a run took, by how it ended (see /actuator/prometheus: assistant_indexing_duration_seconds). */
+	private void record(String outcome, long startedMillis) {
+		Timer.builder("assistant.indexing.duration")
+			.tag("outcome", outcome)
+			.publishPercentileHistogram()
+			.register(meters)
+			.record(System.currentTimeMillis() - startedMillis, TimeUnit.MILLISECONDS);
 	}
 
 	/** What a graph holds, for the response of a rebuild. */

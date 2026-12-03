@@ -311,6 +311,11 @@ Metrics are collected with Micrometer. Read them at `/actuator/metrics` or scrap
 | `assistant.retrieval` | | Hybrid search: embedding of the question, vector and keyword search |
 | `assistant.topic.guard` | `label`: `CODE`, `OTHER`, `ATTACK` | Duration and outcome of the topic classification |
 | `assistant.guard.rejections` | `reason`: `injection`, `off_topic`, `no_context` | Questions stopped by a guardrail |
+| `assistant.condense` | | Rewriting a follow-up question into a standalone one |
+| `assistant.agent.latency` | `outcome`: `answered`, `timeout`, `rejected`, `error`, `cancelled` | A whole run of the agent |
+| `assistant.agent.tool.calls` | `tool`: `search_code`, `read_file`, ... | Tool calls of the agent |
+| `assistant.indexing.duration` | `outcome`: `ready`, `failed` | Time of an indexing run |
+| `assistant.indexing.chunks` | `kind`: `embedded`, `reused` | Chunks a run had to embed, and chunks of unchanged files it copied |
 | `gen_ai.client.operation`, `gen_ai.client.token.usage` | | Model calls and token usage, from Spring AI's own observations |
 
 The timers publish percentile histograms, so Prometheus can compute for example the 95th percentile of the answer time:
@@ -318,6 +323,16 @@ The timers publish percentile histograms, so Prometheus can compute for example 
 ```
 histogram_quantile(0.95, sum by (le) (rate(assistant_answer_latency_seconds_bucket{outcome="answered"}[5m])))
 ```
+
+### A dashboard in Grafana
+
+```bash
+docker compose --profile monitoring up -d       # Prometheus and Grafana next to the application
+```
+
+Open **http://localhost:3001**: it opens on the *Codebase Assistant* dashboard, without a login (the admin login is `admin` and `GRAFANA_PASSWORD` if you change something; both ports only listen on your machine). Prometheus scrapes the backend every 15 seconds and keeps 15 days of history at http://localhost:9090. Nothing starts without the profile, so the normal `docker compose up` is as light as before.
+
+The dashboard has six rows: *At a glance* (answers, answer time and first token at the 95th percentile, questions refused, errors, agent runs in the last hour); *Answers* (answer time, time to first token, questions per minute by outcome, where the wait before the first token goes: search, follow-up rewrite, topic guard; the topic guard's verdicts); *Guardrails* (rejections by reason, the share of questions refused, which rises when people ask what the index cannot answer); *Agent* (time, outcomes, which tools it calls); *Indexing* (time, chunks embedded and reused, and the share of the index that incremental indexing did not have to embed); and *Application* (requests, request time, heap and CPU, the database pool, garbage collection). The dashboard is a file, [`monitoring/grafana/dashboards/codebase-assistant.json`](monitoring/grafana/dashboards/codebase-assistant.json), provisioned together with the data source, so it comes up the same on every machine; a test checks that every metric it queries is one the code registers.
 
 ## Configuration
 
@@ -430,7 +445,8 @@ backend/src/main/java/dev/codebase/assistant/
 backend/src/main/resources/prompts/   # Versioned prompts
 frontend/src/                         # React UI (sources sidebar, chat, overview, tour, graph, changes)
 backend/Dockerfile, frontend/Dockerfile   # Images for the application (frontend served by nginx)
-docker-compose.yml                    # PostgreSQL + pgvector, Ollama, backend, frontend
+docker-compose.yml                    # PostgreSQL + pgvector, Ollama, backend, frontend (and Prometheus + Grafana with --profile monitoring)
+monitoring/                           # Prometheus scrape configuration, Grafana data source and dashboard
 ```
 
 ## Testing
@@ -464,6 +480,7 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Branch comparison:** a feature branch in a real Git repository compared with where it branched off while the default branch moved on: changed, new and removed methods, the endpoints and tests they reach, dependent packages, a broken rule, and a branch that repairs it.
 - **Branches, tags and tokens:** a Git remote cloned on its default branch, a branch and a tag (and a missing one failing with a clear message), the remote's branches, tags and default branch listed without cloning, the same URL on another ref as another repository, the Git history of a source on a branch, a token that is stored and never returned (and refused for http and for folders), and the messages for a private or unreachable repository.
 - **Tour and summaries:** every stop of the tour of a small Spring project, the Markdown guide with links, the package digests from the deepest up, and the cleaning of a model's summary.
+- **Dashboard:** the Grafana dashboard is valid, has unique panels, and every metric its queries use is registered by the code.
 - **Agent:** the whole run against a real database with a scripted model that asks for four tools (a search, a file read, type relations, a read outside the repository): the steps as events, the numbered sources, a refused path, the step limit of a model that never stops, a question answered without looking at the code, and an injection attempt that never reaches the model; reading files from a folder and from the indexed commit of a Git source, with every way out of the repository refused.
 - **tree-sitter (Go, Rust, PHP, Ruby, Swift):** a small project per language read into its code graph (nodes, uses, extends and implements edges, a package's functions as one node) and call graph (package-level and same-module functions in another file, fields typed by an interface, values returned by a constructor function, mixins, extensions, imports under an alias, the language's own functions left out), non-ASCII source, a file that does not parse, overloads the source cannot tell apart, and the chunks of each language (comments kept with their declaration, a large class as an outline plus its methods).
 - **Code graph (Kotlin, C#, TypeScript, JavaScript, Python):** a small project per language, with relative imports, barrel files, nested classes, module nodes, test-file detection, comment and string blanking, and minified or vendored files.
@@ -503,7 +520,7 @@ The hybrid search only changes questions that name identifiers: "Where is `findP
 - [x] MCP server: the index as tools for Claude Code, Cursor and other MCP clients
 - [x] Private repositories (access token) and a branch or tag to index
 - [x] An agent that investigates with tools (search, read files, follow calls) for models that support them
-- [ ] Grafana dashboard for the metrics
+- [x] Grafana dashboard for the metrics (`docker compose --profile monitoring up -d`)
 - [x] tree-sitter for Go, Rust, PHP, Ruby and Swift
 - [ ] Kotlin files with only top-level functions, and more languages (C, C++, Scala, Dart)
 
