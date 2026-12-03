@@ -11,10 +11,16 @@
 ![Ollama](https://img.shields.io/badge/LLM-Ollama%20(local)-black?logo=ollama)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue)
 
-![Demo: a question about Spring PetClinic, the streamed answer with cited sources, and the code graph](docs/demo.gif)
+![Demo: a question about Spring PetClinic with a cited answer, the endpoints and their routes, what a change reaches, hotspots, a branch comparison, the guided tour and the code graph](docs/demo.gif)
+
+<sub>The same demo as a video with sharper text: [docs/demo.mp4](docs/demo.mp4). The wait for the local model is sped up, and marked so.</sub>
 
 <p>
-  <img src="docs/screenshot.jpg" alt="An answer about Spring PetClinic with cited source snippets" width="49%">
+  <img src="docs/screenshot.jpg" alt="An answer about Spring PetClinic with its cited sources, one opened at the exact lines" width="49%">
+  <img src="docs/impact.jpg" alt="What a change to OwnerRepository.save reaches: three POST endpoints and 16 tests, 12 of them MockMvc tests that request an endpoint" width="49%">
+</p>
+<p>
+  <img src="docs/changes.jpg" alt="The spring-ai branch compared with main: 2 commits, 37 files, 22 methods, 2 endpoints and 6 tests reached, and 2 hotspots touched" width="49%">
   <img src="docs/graph.jpg" alt="The code graph of Spring PetClinic: one box per category with the folders inside, and one arrow per pair of boxes" width="49%">
 </p>
 
