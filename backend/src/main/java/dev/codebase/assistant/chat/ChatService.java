@@ -460,7 +460,7 @@ public class ChatService {
 		return Guard.INJECTION.equals(guard) ? BLOCKED : NOT_FOUND;
 	}
 
-	static List<SourceRef> toSourceRefs(List<Hit> hits) {
+	public static List<SourceRef> toSourceRefs(List<Hit> hits) {
 		List<SourceRef> refs = new ArrayList<>();
 		for (int i = 0; i < hits.size(); i++) {
 			Hit hit = hits.get(i);

@@ -14,6 +14,10 @@ import dev.codebase.assistant.history.HistoryController.HotspotView;
 import dev.codebase.assistant.summary.SummaryService.SummaryView;
 import dev.codebase.assistant.tour.TourBuilder.Tour;
 import dev.codebase.assistant.tour.TourBuilder.TourStep;
+import io.modelcontextprotocol.client.McpClient;
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.spec.McpSchema;
 import dev.codebase.assistant.calls.CallTrees;
 import dev.codebase.assistant.calls.CallTrees.Impact;
 import dev.codebase.assistant.calls.CallTrees.MethodRef;
@@ -490,6 +494,68 @@ class IndexingIT {
 	}
 
 	@Test
+	void anMcpClientUsesTheIndexThroughTools(@TempDir Path repo) throws Exception {
+		writeSpringProject(repo);
+		RepoSource source = indexed(repo);
+		var transport = HttpClientStreamableHttpTransport.builder("http://localhost:" + port).endpoint("/mcp").build();
+		try (McpSyncClient client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(30)).build()) {
+			client.initialize();
+
+			assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name)
+				.contains("list_repositories", "search_code", "get_overview", "find_methods", "impact_of_change",
+						"check_architecture", "find_hotspots", "guided_tour", "compare_changes", "types_in_file");
+
+			assertThat(call(client, "list_repositories", Map.of())).contains("\"name\":\"" + source.name() + "\"")
+				.contains("\"status\":\"READY\"");
+			// By name, case-insensitively, or by id
+			assertThat(call(client, "get_overview", Map.of("repository", source.name().toUpperCase())))
+				.contains("OwnerController#processCreationForm").contains("/owners/new").contains("Spring MVC");
+			assertThat(call(client, "search_code", Map.of("query", "processCreationForm", "repository", String.valueOf(source.id()))))
+				.contains("OwnerController.java");
+			String methods = call(client, "find_methods", Map.of("repository", source.name(), "query", "processCreationForm"));
+			assertThat(methods).contains("shop.OwnerController#processCreationForm(Owner)");
+			assertThat(call(client, "impact_of_change", Map.of("repository", source.name(),
+					"methodId", "shop.OwnerController#processCreationForm(Owner)")))
+				.contains("\"/owners/new\"");
+			assertThat(call(client, "types_in_file", Map.of("repository", source.name(),
+					"path", "src/main/java/shop/OwnerController.java"))).contains("OwnerController");
+			assertThat(call(client, "check_architecture", Map.of("repository", source.name()))).contains("\"layers\"");
+			assertThat(call(client, "guided_tour", Map.of("repository", source.name()))).contains("What this repository is");
+
+			// A wrong name is an error the client can read, with the repositories there are
+			var unknown = client.callTool(new McpSchema.CallToolRequest("get_overview", Map.of("repository", "nope")));
+			assertThat(unknown.isError()).isTrue();
+			assertThat(text(unknown)).contains("nope").contains(source.name());
+			// No history in a folder without Git
+			var noGit = client.callTool(new McpSchema.CallToolRequest("find_hotspots", Map.of("repository", source.name())));
+			assertThat(noGit.isError()).isTrue();
+		}
+	}
+
+	@Test
+	void theMcpEndpointRefusesTheOriginOfAnotherSite() {
+		var body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
+		var foreign = http.post()
+			.uri("/mcp")
+			.header("Origin", "https://evil.example")
+			.header("Content-Type", "application/json")
+			.header("Accept", "application/json, text/event-stream")
+			.body(body)
+			.retrieve()
+			.toBodilessEntity();
+		assertThat(foreign.getStatusCode().value()).isEqualTo(403);
+		var local = http.post()
+			.uri("/mcp")
+			.header("Origin", "http://localhost:3000")
+			.header("Content-Type", "application/json")
+			.header("Accept", "application/json, text/event-stream")
+			.body(body)
+			.retrieve()
+			.toBodilessEntity();
+		assertThat(local.getStatusCode().value()).isNotEqualTo(403);
+	}
+
+	@Test
 	void deletingASourceRemovesItsChunksGraphAndOverview(@TempDir Path repo) throws Exception {
 		writeSpringProject(repo);
 		RepoSource source = indexed(repo);
@@ -508,6 +574,19 @@ class IndexingIT {
 	}
 
 	// --- helpers ---
+
+	private static String call(McpSyncClient client, String tool, Map<String, Object> arguments) {
+		var result = client.callTool(new McpSchema.CallToolRequest(tool, arguments));
+		assertThat(result.isError()).as(tool + ": " + text(result)).isNotEqualTo(true);
+		return text(result);
+	}
+
+	private static String text(McpSchema.CallToolResult result) {
+		return result.content()
+			.stream()
+			.map(content -> content instanceof McpSchema.TextContent text ? text.text() : "")
+			.reduce("", String::concat);
+	}
 
 	/** Starts writing the summaries and waits until they are written. */
 	private SummaryView summarized(long id) throws InterruptedException {

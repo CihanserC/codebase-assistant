@@ -35,6 +35,7 @@ Point it at a Git repository or a local folder. It indexes the code (Java, Kotli
 - **Hotspots:** files that are both complex and often changed, from the Git history: commits, authors and lines changed per file (following renames, without merge commits), times a complexity count of the code, with the most complex method of each file.
 - **Guided tour and onboarding guide:** a **Tour** tab walks a newcomer through the repository in eight stops: what it is, where it starts, how the code is laid out, the types everything depends on, one request followed through the code, the data model, the tests and the code that changes most. It downloads as a Markdown onboarding guide with links to the files.
 - **Branch and pull request analysis:** a **Changes** tab compares a branch, tag, commit or GitHub pull request (`#12`) with where it branched off: the methods it adds, changes and removes, the endpoints and tests they reach, the packages that depend on them, the architecture rules it breaks or repairs, the package cycles it closes and the hotspots it touches. Both sides are parsed from Git, so the branch needs no indexing.
+- **MCP server:** the index is also a tool set for Claude Code, Claude Desktop, Cursor, VS Code and any other MCP client: search the code, read the overview, find a method and what a change to it reaches, check the architecture rules, read the hotspots and the tour, and review a branch or pull request. The client's own model does the reasoning; see [Use it from Claude Code and other MCP clients](#use-it-from-claude-code-and-other-mcp-clients).
 - **Layered guardrails:** prompt-injection attempts are blocked, and off-topic questions ("What is the capital of Turkey?") are rejected instead of being answered from the model's general knowledge.
 - **Scoped search:** ask across all repositories or just one.
 - **Follow-up questions:** "and where is it saved?" is rewritten into a standalone question from the last turns before the search, and the answer shows what was searched for.
@@ -231,6 +232,31 @@ npm run dev
 
 > **Security note:** This is a single-user tool for your own machine. It has no authentication, and it can index any folder it can read, so the backend and all Docker ports only listen on `127.0.0.1`. Do not expose it to a network as is.
 
+## Use it from Claude Code and other MCP clients
+
+The backend is also an [MCP](https://modelcontextprotocol.io) server at `http://localhost:8080/mcp` (Streamable HTTP). An MCP client lists its tools and calls them while it works on your question, so your editor's assistant can look things up in the repositories you indexed here. The tools read the index and the graphs directly and never ask this project's chat model, so they are fast and need no Ollama or API key at answer time. Like the rest of the API, the endpoint only listens on your machine and refuses requests that carry the origin of another website. Start the application first (`docker compose up`) and index a repository.
+
+```bash
+# Claude Code
+claude mcp add --transport http codebase-assistant http://localhost:8080/mcp
+```
+
+Other clients take the same address in their MCP settings, for example in `.cursor/mcp.json` or `.vscode/mcp.json` (`{"servers": {"codebase-assistant": {"type": "http", "url": "http://localhost:8080/mcp"}}}`); Claude Desktop reaches it through a bridge such as `npx mcp-remote http://localhost:8080/mcp`.
+
+| Tool | What it answers |
+|---|---|
+| `list_repositories` | Which repositories are indexed (the others take a repository by name or id) |
+| `search_code` | Where something is implemented: hybrid search with paths, symbols, line ranges and snippets |
+| `get_overview` | Languages, frameworks, entry points, endpoints, data model, most used types, package cycles |
+| `find_methods`, `impact_of_change` | Find a method, then who calls it, what it calls, and the endpoints and tests a change reaches |
+| `types_in_file` | The types declared in a file |
+| `check_architecture` | Which architecture rules hold and which references break them |
+| `find_hotspots` | Complex code that changes often, from the Git history |
+| `guided_tour` | A walk through the repository for a newcomer |
+| `compare_changes` | What a branch, tag, commit or pull request (`#12`) changes and what that reaches |
+
+Try: *"Use codebase-assistant to find out what breaks if I change `OwnerRepository.save`"* or *"Review the branch `spring-ai` of spring-petclinic with codebase-assistant"*.
+
 ## Fast answers with a hosted model
 
 A small local model on a CPU needs 15–60 seconds per answer. A hosted model needs a few seconds. Switch the chat model with a Spring profile:
@@ -321,6 +347,7 @@ An answer that hits one of the limits ends with a short note saying so.
 | `GET` | `/api/sources/{id}/tour` | The guided tour; `/tour/guide.md` is the same as a Markdown onboarding guide |
 | `GET` | `/api/sources/{id}/changes/refs` | The branches, the default one first |
 | `GET` | `/api/sources/{id}/changes?head=feature&base=main` | What `head` (branch, tag, commit or `#12`) changes since it branched off `base` (the default branch when left out) |
+| `POST` | `/mcp` | The MCP server (Streamable HTTP), see [Use it from Claude Code and other MCP clients](#use-it-from-claude-code-and-other-mcp-clients) |
 | `GET` | `/api/info` | The active chat model and whether it runs locally |
 | `GET` | `/actuator/health`, `/actuator/metrics`, `/actuator/prometheus` | Health and metrics |
 
@@ -366,6 +393,7 @@ backend/src/main/java/dev/codebase/assistant/
 ├── changes/         # Comparing a branch or pull request with where it branched off
 ├── summary/         # Package and repository summaries written by the chat model
 ├── tour/            # The guided tour and the onboarding guide
+├── mcp/             # The MCP server's tools, and the guard against other websites
 └── chat/            # RAG: hybrid retrieval, guardrails, prompt, answer limits, streaming
 backend/src/main/resources/prompts/   # Versioned prompts
 frontend/src/                         # React UI (sources sidebar, chat, overview, tour, graph, changes)
@@ -399,7 +427,7 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Call graph from the text:** a small project per language (TypeScript, Python, Kotlin, C#) with fields, constructor and `self` assignments, interfaces and their implementations, `super` and `base`, unwrapped `Promise`/`Task` return types, imported functions and modules, arrow functions, a file named like its function, and values a module exports.
 - **Architecture rules:** parsing and its error messages, layers by name, package, path and entity (the first match wins), path and package globs, "must not use" and "may only use", rules about empty layers, and the defaults.
 - **Overview:** frameworks from build files, endpoints with class-level prefixes in several frameworks, the types a handler method uses (Spring, NestJS, Kotlin expression bodies) and endpoint routes through a graph (interfaces to implementations, repeated types, cycles), entities and their relations, entry points, and the package metrics and cycles of a small graph.
-- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it, and only changed files reach the embedding model), architecture rules through the API (defaults, own rules, a rejected rule set, back to the defaults), the call graph API (a method search and the endpoint a repository method reaches), package summaries with a fake chat model (written once, written again only for a changed package and what is above it), hotspots, the tour, the guide and a branch comparison of a Git folder, and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
+- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it, and only changed files reach the embedding model), architecture rules through the API (defaults, own rules, a rejected rule set, back to the defaults), the call graph API (a method search and the endpoint a repository method reaches), package summaries with a fake chat model (written once, written again only for a changed package and what is above it), hotspots, the tour, the guide and a branch comparison of a Git folder, an MCP client (the real MCP SDK client) listing and calling the tools, and the endpoint refusing a foreign origin, and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
 - **History and hotspots:** decision points outside comments and strings, churn per file in a real Git repository (renames followed, merges left out, the commit and date limits), the ranking and the most complex method, refs and pull requests, and a mirrored repository fetched again only after a while.
 - **Branch comparison:** a feature branch in a real Git repository compared with where it branched off while the default branch moved on: changed, new and removed methods, the endpoints and tests they reach, dependent packages, a broken rule, and a branch that repairs it.
 - **Tour and summaries:** every stop of the tour of a small Spring project, the Markdown guide with links, the package digests from the deepest up, and the cleaning of a model's summary.
@@ -437,6 +465,7 @@ The hybrid search only changes questions that name identifiers: "Where is `findP
 - [x] Call graph: callers, callees and the reach of a change (Java, Kotlin, C#, TypeScript, JavaScript, Python)
 - [x] Endpoint routes method by method
 - [x] Package summaries, hotspots from the Git history, a guided tour with an onboarding guide, and branch and pull request analysis
+- [x] MCP server: the index as tools for Claude Code, Cursor and other MCP clients
 - [ ] Grafana dashboard for the metrics
 - [ ] Code graph for Go, Rust, PHP, Ruby and Swift, and for Kotlin files with only top-level functions
 
