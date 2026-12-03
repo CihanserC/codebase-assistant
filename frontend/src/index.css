@@ -2753,3 +2753,9 @@ summary.rule-head:focus-visible {
     padding-left: 34px;
   }
 }
+
+/* The rule stays beside its status and wraps within itself; only the note drops below */
+.rule-head > .mono {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
