@@ -180,6 +180,12 @@ function SourceItem({
               related
             </span>
           </span>
+        ) : source.match === 'agent' && source.score === null ? (
+          <span className="score">
+            <span className="match-badge" title="Lines the agent read from the file">
+              read
+            </span>
+          </span>
         ) : source.score === null ? (
           <span className="score">
             <span className="match-badge" title="Found by the name it contains, not by similarity">

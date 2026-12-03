@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { api, providerName, type ModelInfo, type RepoSource, type SourceRef } from '../api'
+import { api, providerName, type AgentStep, type ModelInfo, type RepoSource, type SourceRef } from '../api'
 import { bulletLetter } from '../graphModel'
 import { Answer, type AnswerData } from './Answer'
 import { InkBullet, LineStrip } from './Bullet'
@@ -17,9 +17,12 @@ interface Message {
   answer?: AnswerData
   status: Status
   error?: string
+  /** Answered by the agent: the tool calls it made, in order */
+  steps?: AgentStep[]
 }
 
 const STORAGE_KEY = 'codebase-assistant.chat'
+const AGENT_KEY = 'codebase-assistant.agent'
 
 /** Earlier turns sent with a question; "New chat" starts without them */
 const HISTORY_TURNS = 3
@@ -64,6 +67,15 @@ interface Props {
 export function ChatPanel({ sourceId, scopeName, repos, model, bandSlot, hidden, ref, onShowInGraph, onOpenLine }: Props) {
   const [messages, setMessages] = useState<Message[]>(loadMessages)
   const [question, setQuestion] = useState('')
+  // The choice is kept, but only counts while the model can do it (the model is read after the page loads)
+  const [agentChoice, setAgentChoice] = useState(() => {
+    try {
+      return localStorage.getItem(AGENT_KEY) === 'on'
+    } catch {
+      return false
+    }
+  })
+  const agentMode = agentChoice && model?.agent === true
   const abort = useRef<AbortController | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -112,7 +124,10 @@ export function ChatPanel({ sourceId, scopeName, repos, model, bandSlot, hidden,
       .map((m) => ({ question: m.question, answer: m.answer?.text ?? '' }))
     setQuestion('')
     pinnedToBottom.current = true
-    setMessages((all) => [...all, { id, question: text.trim(), ...scope, status: 'searching' }])
+    setMessages((all) => [
+      ...all,
+      { id, question: text.trim(), ...scope, status: 'searching', steps: agentMode ? [] : undefined },
+    ])
 
     const controller = new AbortController()
     abort.current = controller
@@ -122,6 +137,7 @@ export function ChatPanel({ sourceId, scopeName, repos, model, bandSlot, hidden,
         scope.sourceId,
         history,
         {
+          onStep: (step) => update(id, (m) => ({ ...m, steps: [...(m.steps ?? []), step] })),
           onMeta: (meta) =>
             update(id, (m) => ({ ...m, status: 'streaming', answer: { text: '', ...meta } })),
           onToken: (token) =>
@@ -130,6 +146,7 @@ export function ChatPanel({ sourceId, scopeName, repos, model, bandSlot, hidden,
             update(id, (m) => ({ ...m, status: 'done', answer: m.answer && { ...m.answer, latencyMs } })),
         },
         controller.signal,
+        agentMode,
       )
     } catch (e) {
       if (controller.signal.aborted) update(id, (m) => ({ ...m, status: 'stopped' }))
@@ -249,7 +266,8 @@ export function ChatPanel({ sourceId, scopeName, repos, model, bandSlot, hidden,
                 {message.question}
                 {message.scopeName !== scopeName && <span className="question-scope">in {message.scopeName}</span>}
               </div>
-              {message.status === 'searching' && <Thinking />}
+              {message.steps && <AgentSteps steps={message.steps} running={message.status === 'searching'} />}
+              {message.status === 'searching' && <Thinking agent={message.steps !== undefined} />}
               {message.answer && (
                 <Answer
                   answer={message.answer}
@@ -306,6 +324,24 @@ export function ChatPanel({ sourceId, scopeName, repos, model, bandSlot, hidden,
             </button>
           )}
         </div>
+        {model?.agent && (
+          <label className="agent-toggle" title="The model searches and reads the code step by step, as many times as it needs">
+            <input
+              type="checkbox"
+              checked={agentChoice}
+              onChange={(e) => {
+                setAgentChoice(e.target.checked)
+                try {
+                  localStorage.setItem(AGENT_KEY, e.target.checked ? 'on' : 'off')
+                } catch {
+                  // Not critical
+                }
+              }}
+            />
+            <span>Investigate with tools</span>
+            <span className="muted-note">slower, follows the code through several files</span>
+          </label>
+        )}
         <p className="composer-hint">
           <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line ·{' '}
           {model && !model.local
@@ -318,7 +354,7 @@ export function ChatPanel({ sourceId, scopeName, repos, model, bandSlot, hidden,
 }
 
 /** Retrieval and the topic guard run before the first token, so show what is happening meanwhile. */
-function Thinking() {
+function Thinking({ agent = false }: { agent?: boolean }) {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => setSeconds((s) => s + 1), 1000)
@@ -331,8 +367,43 @@ function Thinking() {
         <span />
         <span />
       </span>
-      {seconds < 3 ? 'Searching the code' : 'Checking relevance and preparing the answer'}
+      {agent
+        ? 'Investigating the code'
+        : seconds < 3
+          ? 'Searching the code'
+          : 'Checking relevance and preparing the answer'}
       <span className="elapsed">{seconds}s</span>
     </div>
+  )
+}
+
+const TOOL_NAMES: Record<string, string> = {
+  search_code: 'Search',
+  read_file: 'Read',
+  get_overview: 'Overview',
+  find_methods: 'Methods',
+  impact_of_change: 'Impact',
+  type_relations: 'Relations',
+  list_repositories: 'Repositories',
+}
+
+/** What the agent looked at, in order: shown while it works and kept above its answer. */
+function AgentSteps({ steps, running }: { steps: AgentStep[]; running: boolean }) {
+  if (steps.length === 0) return null
+  return (
+    <details className="agent-steps" open={running}>
+      <summary>
+        {running ? 'Looking at the code' : `Looked at the code in ${steps.length} step${steps.length === 1 ? '' : 's'}`}
+      </summary>
+      <ol>
+        {steps.map((step) => (
+          <li key={step.number} className={step.result.startsWith('refused') || step.result === 'no such type' ? 'refused' : ''}>
+            <span className="stamp">{TOOL_NAMES[step.tool] ?? step.tool}</span>
+            {step.label && <span className="mono step-label">{step.label}</span>}
+            <span className="muted-note">{step.result}</span>
+          </li>
+        ))}
+      </ol>
+    </details>
   )
 }

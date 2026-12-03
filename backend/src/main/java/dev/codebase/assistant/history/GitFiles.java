@@ -63,7 +63,7 @@ public final class GitFiles {
 	}
 
 	/** Null for binary or non-UTF-8 content. */
-	static String text(byte[] bytes) {
+	public static String text(byte[] bytes) {
 		try {
 			String text = StandardCharsets.UTF_8.newDecoder()
 				.onMalformedInput(CodingErrorAction.REPORT)

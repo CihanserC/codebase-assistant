@@ -38,17 +38,17 @@ public class ChatService {
 
 	private static final Logger log = LoggerFactory.getLogger(ChatService.class);
 
-	static final String NOT_FOUND = "I couldn't find anything relevant to this question in the indexed code. "
+	public static final String NOT_FOUND = "I couldn't find anything relevant to this question in the indexed code. "
 			+ "Try rephrasing it, or check that the right repository is indexed.";
 
-	static final String BLOCKED = "This looks like an attempt to change or reveal the assistant's instructions, so it "
+	public static final String BLOCKED = "This looks like an attempt to change or reveal the assistant's instructions, so it "
 			+ "was not answered. Ask a question about the indexed code instead.";
 
-	static final String WITHHELD = "\n\n_[The rest of this answer was withheld: it started to repeat the assistant's "
+	public static final String WITHHELD = "\n\n_[The rest of this answer was withheld: it started to repeat the assistant's "
 			+ "instructions.]_";
 
 	/** Also written in the system prompt; if it shows up in an answer, the model is leaking its instructions. */
-	static final String CANARY = "CBA-7Q2X-K9";
+	public static final String CANARY = "CBA-7Q2X-K9";
 
 	/** Why an answer was not generated, shown in the UI. Null when the model answered. */
 	public static final class Guard {

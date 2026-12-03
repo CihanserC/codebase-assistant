@@ -13,8 +13,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/info")
 public class InfoController {
 
-	/** @param local true when the questions and the code snippets are answered by a model on this machine */
-	public record Info(String chatProvider, String chatModel, boolean local) {
+	/**
+	 * @param local true when the questions and the code snippets are answered by a model on this machine
+	 * @param agent whether questions can be answered by an agent that investigates with tools (see AgentService):
+	 * hosted models by default, since a small local model rarely handles tool calls well; the setting
+	 * {@code assistant.agent.enabled} (true, false or auto) overrides it
+	 */
+	public record Info(String chatProvider, String chatModel, boolean local, boolean agent) {
 	}
 
 	private final Environment environment;
@@ -35,7 +40,10 @@ public class InfoController {
 			case "anthropic" -> "spring.ai.anthropic.chat.options.model";
 			default -> "spring.ai.ollama.chat.model";
 		};
-		return new Info(provider, environment.getProperty(modelProperty, ""), "ollama".equals(provider));
+		boolean local = "ollama".equals(provider);
+		String agent = environment.getProperty("assistant.agent.enabled", "auto").strip().toLowerCase();
+		return new Info(provider, environment.getProperty(modelProperty, ""), local,
+				agent.equals("auto") ? !local : agent.equals("true"));
 	}
 
 }

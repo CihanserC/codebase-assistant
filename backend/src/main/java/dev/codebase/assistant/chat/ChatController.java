@@ -70,7 +70,7 @@ public class ChatController {
 				Flux.defer(() -> Flux.just(event("done", new StreamDone(System.currentTimeMillis() - started)))));
 	}
 
-	private static ChatRequest toChatRequest(AskRequest request) {
+	public static ChatRequest toChatRequest(AskRequest request) {
 		List<Turn> history = request.history() == null ? List.of()
 				: request.history().stream().map(turn -> new Turn(turn.question(), turn.answer())).toList();
 		return new ChatRequest(request.question().trim(), request.sourceId(), history);

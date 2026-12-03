@@ -34,7 +34,7 @@ export interface SourceRef {
   /** Cosine similarity; null when only the keyword search found the chunk */
   score: number | null
   /** How the chunk was found; missing in answers saved before hybrid search */
-  match?: 'semantic' | 'keyword' | 'both' | 'graph'
+  match?: 'semantic' | 'keyword' | 'both' | 'graph' | 'agent'
   snippet: string
 }
 
@@ -106,6 +106,17 @@ export interface ModelInfo {
   chatProvider: string
   chatModel: string
   local: boolean
+  /** Questions can be answered by an agent that investigates with tools (hosted models, or when switched on) */
+  agent: boolean
+}
+
+/** One thing the agent did while investigating: a tool call and what it came to */
+export interface AgentStep {
+  number: number
+  /** search_code, read_file, type_relations, ... */
+  tool: string
+  label: string
+  result: string
 }
 
 const PROVIDER_NAMES: Record<string, string> = { ollama: 'Ollama', openai: 'OpenAI', anthropic: 'Anthropic' }
@@ -155,6 +166,8 @@ export interface StreamHandlers {
   }) => void
   onToken: (text: string) => void
   onDone: (latencyMs: number) => void
+  /** The agent's tool calls, as they happen, before the answer */
+  onStep?: (step: AgentStep) => void
 }
 
 /** POST /api/chat/stream and parse the server-sent events (EventSource only supports GET). */
@@ -164,8 +177,9 @@ async function askStream(
   history: HistoryTurn[],
   handlers: StreamHandlers,
   signal: AbortSignal,
+  agent = false,
 ) {
-  const response = await fetch('/api/chat/stream', {
+  const response = await fetch(agent ? '/api/chat/agent/stream' : '/api/chat/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify({ question, sourceId, history }),
@@ -195,8 +209,10 @@ async function askStream(
       }
       if (data.length === 0) continue
       const payload = JSON.parse(data.join('\n'))
-      if (event === 'meta') handlers.onMeta(payload)
+      if (event === 'step') handlers.onStep?.(payload)
+      else if (event === 'meta') handlers.onMeta(payload)
       else if (event === 'token') handlers.onToken(payload.text)
+      else if (event === 'error') throw new Error(payload.message)
       else if (event === 'done') {
         finished = true
         handlers.onDone(payload.latencyMs)

@@ -35,6 +35,7 @@ Point it at a Git repository or a local folder. It indexes the code (Java, Kotli
 - **Hotspots:** files that are both complex and often changed, from the Git history: commits, authors and lines changed per file (following renames, without merge commits), times a complexity count of the code, with the most complex method of each file.
 - **Guided tour and onboarding guide:** a **Tour** tab walks a newcomer through the repository in eight stops: what it is, where it starts, how the code is laid out, the types everything depends on, one request followed through the code, the data model, the tests and the code that changes most. It downloads as a Markdown onboarding guide with links to the files.
 - **Branch and pull request analysis:** a **Changes** tab compares a branch, tag, commit or GitHub pull request (`#12`) with where it branched off: the methods it adds, changes and removes, the endpoints and tests they reach, the packages that depend on them, the architecture rules it breaks or repairs, the package cycles it closes and the hotspots it touches. Both sides are parsed from Git, so the branch needs no indexing.
+- **Agent that investigates:** with a hosted model, a switch in the chat lets the model use tools instead of answering from one search: it searches, reads files, follows the calls and the type relations, and cites what it read. Every tool call is shown as a step above the answer.
 - **MCP server:** the index is also a tool set for Claude Code, Claude Desktop, Cursor, VS Code and any other MCP client: search the code, read the overview, find a method and what a change to it reaches, check the architecture rules, read the hotspots and the tour, and review a branch or pull request. The client's own model does the reasoning; see [Use it from Claude Code and other MCP clients](#use-it-from-claude-code-and-other-mcp-clients).
 - **Layered guardrails:** prompt-injection attempts are blocked, and off-topic questions ("What is the capital of Turkey?") are rejected instead of being answered from the model's general knowledge.
 - **Scoped search:** ask across all repositories or just one.
@@ -170,6 +171,13 @@ Kotlin, C#, TypeScript, JavaScript and Python have no parser here, so their call
 The add form takes a branch or tag next to the address ("Choose" lists the remote's branches and tags with `git ls-remote`, without cloning), and an access token for a private repository. The token is sent as the password of an HTTPS clone (GitHub, GitLab and Bitbucket accept any user name with a token) and only over `https://`: an ssh address uses its own keys, and plain `http://` would expose the token. A fine-grained GitHub token needs read access to the repository's contents; a GitLab token needs `read_repository`.
 
 The token is stored in the local database next to the repository so a re-index, a graph rebuild and the Git history (hotspots, comparing branches) can use it again. It is never returned by the API (`hasToken` says whether there is one), kept out of logs and error messages, and removed with the repository. It is not encrypted: anyone who can read your database can read it, which on your own machine is you. Use a token that can only read that repository, and revoke it when you no longer need it. A failed clone says what to do (a token is needed, the token is refused, the branch does not exist). A local folder takes no branch or token, since it is indexed as it is on disk.
+
+### An agent that investigates
+The plain chat answers from the few snippets one search finds. For a question that follows a flow through several files ("what happens after the form is submitted?") the **agent** gives the model tools and lets it look: `search_code`, `read_file` (at most 250 lines at a time, from the commit that was indexed), `find_methods` and `impact_of_change`, `type_relations`, `get_overview` and `list_repositories`. The model asks for a tool, the application runs it, the result goes back, until the model answers.
+
+Spring AI's chat models do not run tools themselves, so the loop is in the application, which keeps its limits in one place: at most `assistant.agent.max-steps` rounds (then the model must answer with what it has), a tool result cut at `assistant.agent.max-tool-chars`, a time limit, and the guardrails of the plain chat. The question goes through the same injection filter; tool results are data (text that imitates the prompt's tags is defused, and a snippet that talks to the reader is marked); `read_file` cannot leave the repository or read anything indexing would not (a `..` path, a link out of the folder, binary or oversized files are refused, and the model is told so instead of the run failing); the answer is checked for the system prompt's marker. A question the model answers without looking at the code is asked once more to look, and then refused as not being about the code. Search results and file reads are numbered as they happen, so the `[1]` in the answer opens the same lines as in the plain chat.
+
+It needs a model that supports tool calls, which is why it is on for hosted models only (`assistant.agent.enabled=auto`): a small local model such as the default `qwen2.5-coder:3b` does not use them and its questions are refused with a message saying so. A local model that does support tools (`qwen2.5:7b`, `llama3.1:8b`) can be used by setting `assistant.agent.enabled=true`. The agent costs several model calls per question and sends the file contents the model asks for to the provider, like the plain chat sends snippets. The answer is delivered once the model has finished, in pieces, instead of token by token.
 
 ### History, summaries, a tour and a branch, from what is already there
 Indexing clones a Git URL with depth 1 and deletes it, so the history is read separately when asked for: a bare mirror of every branch is kept in `assistant.git.cache-dir` (a volume in Docker) and fetched again when used after a minute; a local folder uses its own `.git`. The hotspots walk the default branch back (at most `assistant.history.max-commits` commits, optionally only the last months): a merge commit is left out, since its branch's commits are counted already, and so are the lines of a commit that touches more than 100 files (a reformat or a move). Complexity is the number of decision points (`if`, loops, `case`, `catch`, `&&`, `||`, the ternary operator) outside comments and strings, so it needs no parser; the score multiplies change frequency and complexity, each relative to the highest.
@@ -331,6 +339,9 @@ All settings are in [`backend/src/main/resources/application.properties`](backen
 | `assistant.answer.max-tokens` | `1024` | Maximum length of an answer |
 | `assistant.answer.temperature` | `0.1` | Sampling temperature of the answer (for every model) |
 | `assistant.answer.timeout-seconds` | `180` | An answer still being generated after this is stopped |
+| `assistant.agent.enabled` | `auto` | The agent that investigates with tools: `auto` (hosted models only), `true` or `false` |
+| `assistant.agent.max-steps` | `8` | Rounds of tool calls before the model must answer |
+| `assistant.agent.max-tool-chars` | `12000` | A tool's result is cut at this length |
 | `assistant.ingestion.max-files` | `3000` | Maximum number of files per repository |
 | `assistant.ingestion.max-file-bytes` | `300000` | Larger files are skipped |
 | `assistant.git.cache-dir` | temp folder | Where the Git mirrors for hotspots and comparisons are kept |
@@ -350,6 +361,7 @@ An answer that hits one of the limits ends with a short note saying so.
 | `POST` | `/api/sources/{id}/reindex` | Re-index a repository (`409` if it is already being indexed) |
 | `DELETE` | `/api/sources/{id}` | Remove a repository, its chunks and its graph |
 | `POST` | `/api/chat` | `{"question": "...", "sourceId": 1}`, where `sourceId` is optional |
+| `POST` | `/api/chat/agent/stream` | Same body; the answer of the agent as events `step` (`{number, tool, label, result}` for each tool call), `meta`, `token`, `done`, or `error` (`400` when the agent is off for this model) |
 | `POST` | `/api/chat/stream` | Same body; server-sent events `meta` (sources), `token` (`{"text": "..."}`) and `done` (`{"latencyMs": ...}`) |
 | `GET` | `/api/search?q=...&sourceId=1&mode=hybrid` | Retrieval only, without the model; `mode` is `hybrid` or `vector` |
 | `GET` | `/api/sources/{id}/graph?mode=types&tests=false` | Code graph; `mode` is `types` or `packages` |
@@ -413,6 +425,7 @@ backend/src/main/java/dev/codebase/assistant/
 ├── summary/         # Package and repository summaries written by the chat model
 ├── tour/            # The guided tour and the onboarding guide
 ├── mcp/             # The MCP server's tools, and the guard against other websites
+├── agent/           # The agent that investigates with tools: loop, tools, reading files safely
 └── chat/            # RAG: hybrid retrieval, guardrails, prompt, answer limits, streaming
 backend/src/main/resources/prompts/   # Versioned prompts
 frontend/src/                         # React UI (sources sidebar, chat, overview, tour, graph, changes)
@@ -451,6 +464,7 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Branch comparison:** a feature branch in a real Git repository compared with where it branched off while the default branch moved on: changed, new and removed methods, the endpoints and tests they reach, dependent packages, a broken rule, and a branch that repairs it.
 - **Branches, tags and tokens:** a Git remote cloned on its default branch, a branch and a tag (and a missing one failing with a clear message), the remote's branches, tags and default branch listed without cloning, the same URL on another ref as another repository, the Git history of a source on a branch, a token that is stored and never returned (and refused for http and for folders), and the messages for a private or unreachable repository.
 - **Tour and summaries:** every stop of the tour of a small Spring project, the Markdown guide with links, the package digests from the deepest up, and the cleaning of a model's summary.
+- **Agent:** the whole run against a real database with a scripted model that asks for four tools (a search, a file read, type relations, a read outside the repository): the steps as events, the numbered sources, a refused path, the step limit of a model that never stops, a question answered without looking at the code, and an injection attempt that never reaches the model; reading files from a folder and from the indexed commit of a Git source, with every way out of the repository refused.
 - **tree-sitter (Go, Rust, PHP, Ruby, Swift):** a small project per language read into its code graph (nodes, uses, extends and implements edges, a package's functions as one node) and call graph (package-level and same-module functions in another file, fields typed by an interface, values returned by a constructor function, mixins, extensions, imports under an alias, the language's own functions left out), non-ASCII source, a file that does not parse, overloads the source cannot tell apart, and the chunks of each language (comments kept with their declaration, a large class as an outline plus its methods).
 - **Code graph (Kotlin, C#, TypeScript, JavaScript, Python):** a small project per language, with relative imports, barrel files, nested classes, module nodes, test-file detection, comment and string blanking, and minified or vendored files.
 
@@ -488,6 +502,7 @@ The hybrid search only changes questions that name identifiers: "Where is `findP
 - [x] Package summaries, hotspots from the Git history, a guided tour with an onboarding guide, and branch and pull request analysis
 - [x] MCP server: the index as tools for Claude Code, Cursor and other MCP clients
 - [x] Private repositories (access token) and a branch or tag to index
+- [x] An agent that investigates with tools (search, read files, follow calls) for models that support them
 - [ ] Grafana dashboard for the metrics
 - [x] tree-sitter for Go, Rust, PHP, Ruby and Swift
 - [ ] Kotlin files with only top-level functions, and more languages (C, C++, Scala, Dart)

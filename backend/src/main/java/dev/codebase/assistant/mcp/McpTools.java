@@ -209,7 +209,7 @@ public class McpTools {
 	}
 
 	/** By id, or by name (case-insensitive); the error names the repositories there are. */
-	RepoSource source(String repository) {
+	public RepoSource source(String repository) {
 		String wanted = repository == null ? "" : repository.strip();
 		Optional<RepoSource> found = wanted.matches("\\d+") ? sources.findById(Long.parseLong(wanted))
 				: sources.findAll().stream().filter(s -> s.name().equalsIgnoreCase(wanted)).findFirst();

@@ -54,6 +54,8 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      # The agent that investigates with tools: auto (hosted models only), true or false
+      ASSISTANT_AGENT_ENABLED: ${ASSISTANT_AGENT_ENABLED:-auto}
       # Git histories (hotspots, comparing branches) are kept between restarts
       ASSISTANT_GIT_CACHE_DIR: /home/app/git-cache
     volumes:
