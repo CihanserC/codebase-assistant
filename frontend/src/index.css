@@ -2243,7 +2243,8 @@ kbd {
   margin-top: 6px;
 }
 
-.chip {
+/* Overview tags (frameworks, build files) are spans; the graph's filter chips are labels with a checkbox */
+span.chip {
   padding: 3px 10px;
   border-radius: 999px;
   background: var(--ink);
@@ -2252,7 +2253,7 @@ kbd {
   font-weight: 600;
 }
 
-.chip.outline {
+span.chip.outline {
   border: 1px solid var(--rule-strong);
   background: transparent;
   color: var(--text);
@@ -2628,7 +2629,7 @@ a.file-ref:hover {
   cursor: default;
 }
 
-.chip.outline.muted {
+span.chip.outline.muted {
   color: var(--muted);
   border-style: dashed;
 }
