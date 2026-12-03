@@ -49,6 +49,45 @@ class HandlerUsesTest {
 	}
 
 	@Test
+	void theFieldsOfTheHandlersOwnHelperMethodsCount() {
+		String source = """
+				class OwnerController {
+
+				    private final OwnerRepository owners;
+
+				    private final Clock clock;
+
+				    @GetMapping("/owners")
+				    public String processFindForm(@RequestParam(defaultValue = "1") int page, Owner owner, Model model) {
+				        Page<Owner> results = findPaginatedForOwnersLastName(page, owner.getLastName());
+				        if (results.isEmpty()) {
+				            return "owners/findOwners";
+				        }
+				        return addPaginationModel(page, model, results);
+				    }
+
+				    private String addPaginationModel(int page, Model model, Page<Owner> paginated) {
+				        model.addAttribute("currentPage", page);
+				        return "owners/ownersList";
+				    }
+
+				    private Page<Owner> findPaginatedForOwnersLastName(int page, String lastname) {
+				        Pageable pageable = PageRequest.of(page - 1, 5);
+				        return owners.findByLastNameStartingWith(lastname, pageable);
+				    }
+
+				    private Instant unused() {
+				        return clock.instant();
+				    }
+				}
+				""";
+
+		assertThat(uses("OwnerController.java", source, "OwnerController#processFindForm", 7))
+			.contains("OwnerRepository", "PageRequest", "Owner")
+			.doesNotContain("Clock");
+	}
+
+	@Test
 	void aNestHandlerUsesTheServiceInjectedThroughItsConstructor() {
 		String source = """
 				@Controller('orders')

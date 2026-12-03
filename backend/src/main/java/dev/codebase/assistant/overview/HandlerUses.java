@@ -1,6 +1,8 @@
 package dev.codebase.assistant.overview;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -70,8 +72,81 @@ final class HandlerUses {
 		// "@Valid Owner owner": the annotation is not a type the handler works with
 		String parameters = ANNOTATION.matcher(code.substring(open + 1, close)).replaceAll(" ");
 		collect(parameters, fieldTypes, types, false);
-		collect(body.replace("this.", "      "), fieldTypes, types, true);
+		Set<String> read = new HashSet<>(Set.of(method));
+		List<String> bodies = new ArrayList<>(List.of(body));
+		// A handler often delegates to a helper of its own class (PetClinic's findPaginatedForOwnersLastName), whose
+		// fields count as the handler's: follow such calls two levels deep
+		for (int level = 0; level <= HELPER_DEPTH; level++) {
+			List<String> helpers = new ArrayList<>();
+			for (String text : bodies) {
+				collect(text.replace("this.", "      "), fieldTypes, types, true);
+				if (level < HELPER_DEPTH) {
+					helpers.addAll(helperBodies(code, text, read));
+				}
+			}
+			bodies = helpers;
+		}
 		return List.copyOf(types);
+	}
+
+	/** Helper methods followed from a handler: its calls, and their calls. */
+	static final int HELPER_DEPTH = 2;
+
+	/** Words before a name followed by "(" that make it a call, not a declaration. */
+	private static final Set<String> CALL_KEYWORDS = Set.of("return", "new", "await", "throw", "else", "case", "yield",
+			"if", "while", "for", "switch", "catch", "synchronized", "typeof", "in", "is", "as");
+
+	private static final Pattern CALL = Pattern.compile("(?<![\\w$.])([a-z_$][\\w$]*)\\s*\\(");
+
+	/** The bodies of the methods of this file that the text calls without a receiver, read once each. */
+	private static List<String> helperBodies(String code, String text, Set<String> read) {
+		List<String> bodies = new ArrayList<>();
+		Matcher call = CALL.matcher(text.replace("this.", "      "));
+		while (call.find()) {
+			String name = call.group(1);
+			if (CALL_KEYWORDS.contains(name) || !read.add(name)) {
+				continue;
+			}
+			Matcher candidate = Pattern.compile("\\b" + Pattern.quote(name) + "\\s*(?:<[^>(]*>\\s*)?\\(").matcher(code);
+			while (candidate.find()) {
+				if (!isDeclaration(code, candidate.start())) {
+					continue;
+				}
+				int close = matchingParen(code, candidate.end() - 1);
+				String body = close < 0 ? null : body(code, close + 1);
+				if (body != null) {
+					bodies.add(body);
+					break;
+				}
+			}
+		}
+		return bodies;
+	}
+
+	/**
+	 * Whether a name followed by "(" declares a method: it comes after a return type, a modifier or "fun"
+	 * ("Page<Owner> findPaginated(", "private fun list(", "async load("), not after "(", "=", "." or "return".
+	 */
+	private static boolean isDeclaration(String code, int nameStart) {
+		int i = nameStart - 1;
+		while (i >= 0 && Character.isWhitespace(code.charAt(i))) {
+			i--;
+		}
+		if (i < 0) {
+			return false;
+		}
+		char before = code.charAt(i);
+		if (before == '>' || before == ']' || before == '?') {
+			return true;
+		}
+		if (!Character.isJavaIdentifierPart(before)) {
+			return false;
+		}
+		int end = i + 1;
+		while (i >= 0 && Character.isJavaIdentifierPart(code.charAt(i))) {
+			i--;
+		}
+		return !CALL_KEYWORDS.contains(code.substring(i + 1, end));
 	}
 
 	/**

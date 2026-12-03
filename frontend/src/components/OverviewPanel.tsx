@@ -284,7 +284,8 @@ function Endpoints({
           </thead>
           <tbody>
             {shown.map(({ endpoint: e, index }) => {
-              const chain = chains[index] ?? null
+              // A handler that reaches no other type of the repository has no route to show
+              const chain = chains[index]?.children.length ? chains[index] : null
               const expanded = open.has(index)
               const routeId = `route-${index}`
               return (

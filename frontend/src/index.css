@@ -71,6 +71,11 @@
   --warn: #b35900;
   --ok: #00933c;
   --line-green: #00933c;
+  /* The other line colours of the graph's palette (graphModel.ts), for HTTP methods; the same in both themes */
+  --line-blue: #0039a6;
+  --line-orange: #ff6319;
+  --line-red: #ee352e;
+  --line-slate: #4d5357;
   /* The logo sits on the band */
   --logo-ground: #ffffff;
   --logo-ink: #111111;
@@ -2369,6 +2374,8 @@ a.file-ref:hover {
 .method-put,
 .method-patch {
   background: var(--line-orange);
+  /* A light line carries dark ink, as in the graph */
+  color: #111111;
 }
 
 .method-delete {
@@ -2528,6 +2535,13 @@ a.file-ref:hover {
 
 .route-row .muted-note {
   margin: 0 0 8px;
+}
+
+/* The table scrolls sideways on a phone; the route stays in view and wraps at the screen's width instead */
+.route-row td > * {
+  position: sticky;
+  left: 40px;
+  max-width: calc(100vw - 72px);
 }
 
 .route {
