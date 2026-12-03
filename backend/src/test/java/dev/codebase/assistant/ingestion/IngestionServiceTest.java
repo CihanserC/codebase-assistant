@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import dev.codebase.assistant.graph.CallRepository;
 import dev.codebase.assistant.graph.GraphRepository;
 import dev.codebase.assistant.ingestion.chunking.ChunkingService;
 import dev.codebase.assistant.overview.OverviewRepository;
@@ -59,7 +60,7 @@ class IngestionServiceTest {
 				null, "old", 0, null, "run-0");
 		when(sources.findById(ID)).thenReturn(Optional.of(previous));
 		ingestion = new IngestionService(sources, new RepoLoader(), new ChunkingService(), vectorStore, chunks,
-				mock(GraphRepository.class), mock(OverviewRepository.class), 100, 100_000, "nomic-embed-text");
+				mock(GraphRepository.class), mock(CallRepository.class), mock(OverviewRepository.class), 100, 100_000, "nomic-embed-text");
 	}
 
 	@Test
@@ -134,7 +135,7 @@ class IngestionServiceTest {
 	@Test
 	void theFingerprintChangesWithTheContentAndTheEmbeddingModel() {
 		IngestionService otherModel = new IngestionService(sources, new RepoLoader(), new ChunkingService(), vectorStore,
-				chunks, mock(GraphRepository.class), mock(OverviewRepository.class), 100, 100_000, "mxbai-embed-large");
+				chunks, mock(GraphRepository.class), mock(CallRepository.class), mock(OverviewRepository.class), 100, 100_000, "mxbai-embed-large");
 
 		assertThat(ingestion.fingerprint("a")).isEqualTo(ingestion.fingerprint("a"))
 			.isNotEqualTo(ingestion.fingerprint("b"))

@@ -4,8 +4,12 @@ import cytoscape from '../cytoscapeSetup'
 import {
   api,
   architecture,
+  calls,
   getOverview,
   type ArchitectureView,
+  type CallStep,
+  type Impact,
+  type MethodRef,
   type ChainStep,
   type Overview,
   type OverviewView,
@@ -84,6 +88,7 @@ export default function OverviewPanel({ source, theme, onAsk, onSourcesChanged }
           }}
         />
       )}
+      {view.overview?.languages.some((l) => l.name === 'Java') && <Calls source={source} onAsk={onAsk} />}
       {view.metrics.types > 0 && <ArchitectureRules source={source} onAsk={onAsk} />}
       <Structure view={view} source={source} onAsk={onAsk} />
     </main>
@@ -549,6 +554,255 @@ function ErDiagram({
   }, [selected])
 
   return <div className="er-diagram" ref={container} aria-label="Data model diagram" role="img" />
+}
+
+/**
+ * The call graph (Java): find a method, then see who calls it, what it calls, and the endpoints and tests a change to
+ * it reaches. A stop of a tree can be opened in its turn.
+ */
+function Calls({ source, onAsk }: { source: RepoSource; onAsk: (q: string) => void }) {
+  const [query, setQuery] = useState('')
+  const [tests, setTests] = useState(false)
+  const [results, setResults] = useState<{ query: string; methods: MethodRef[] } | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [direction, setDirection] = useState<'callers' | 'callees'>('callers')
+  const [depth, setDepth] = useState(3)
+  const [impact, setImpact] = useState<{ key: string; value: Impact | null; error: string | null } | null>(null)
+  const lineMap = useLineMap(source)
+  const needle = query.trim()
+
+  // Search as the name is typed, a moment after the last key
+  useEffect(() => {
+    if (needle.length < 2) return
+    let cancelled = false
+    const timer = setTimeout(() => {
+      calls
+        .search(source.id, needle, tests)
+        .then((methods) => !cancelled && setResults({ query: needle, methods }))
+        .catch(() => !cancelled && setResults({ query: needle, methods: [] }))
+    }, 200)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [needle, tests, source.id])
+
+  const impactKey = selected ? `${selected}|${depth}|${tests}|${source.graphBuiltAt}` : null
+  useEffect(() => {
+    if (!selected || !impactKey) return
+    let cancelled = false
+    calls
+      .impact(source.id, selected, depth, tests)
+      .then((value) => !cancelled && setImpact({ key: impactKey, value, error: null }))
+      .catch((e: Error) => !cancelled && setImpact({ key: impactKey, value: null, error: e.message }))
+    return () => {
+      cancelled = true
+    }
+  }, [impactKey, selected, depth, tests, source.id])
+
+  const shownResults = needle.length >= 2 && results?.query === needle ? results.methods : []
+  const current = impact?.key === impactKey ? impact : null
+  const open = (id: string) => {
+    setSelected(id)
+    setQuery('')
+  }
+
+  return (
+    <section className="overview-section">
+      <div className="section-head">
+        <h3>Calls</h3>
+        <label className="filter">
+          <SearchIcon />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Find a method"
+            aria-label="Find a method"
+          />
+        </label>
+      </div>
+      <p className="muted-note">
+        Who calls a method, what it calls, and what a change to it reaches. Java only; a call through an interface counts
+        for every implementation.
+      </p>
+      <label className="check">
+        <input type="checkbox" checked={tests} onChange={(event) => setTests(event.target.checked)} /> Include tests
+      </label>
+
+      {needle.length >= 2 && (
+        <ul className="method-results" aria-label="Methods found">
+          {shownResults.length === 0 && results?.query === needle && <li className="muted-note">No method found.</li>}
+          {shownResults.map((method) => (
+            <li key={method.id}>
+              <button className="method-result" onClick={() => open(method.id)}>
+                <span className="mono">
+                  {method.type}.<strong>{method.signature}</strong>
+                </span>
+                {!method.declared && <span className="match-badge">library</span>}
+                {method.test && <span className="match-badge">test</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {current?.error && <p className="error">{current.error}</p>}
+      {current?.value && (
+        <div className="impact">
+          <div className="impact-head">
+            <div>
+              <span className="section-label">{current.value.method.type}</span>
+              <div className="mono impact-name">{current.value.method.signature}</div>
+              {current.value.method.declared ? (
+                <FileRef source={source} path={current.value.method.path} line={current.value.method.line} />
+              ) : (
+                <span className="muted-note">Inherited from a library</span>
+              )}
+            </div>
+            <button
+              className="ghost-button"
+              onClick={() =>
+                onAsk(
+                  `What would break if I changed ${current.value!.method.type}.${current.value!.method.signature}? ` +
+                    'Who depends on it and what do they expect from it?',
+                )
+              }
+            >
+              <ChatIcon /> Ask about a change
+            </button>
+          </div>
+
+          <div className="impact-reach">
+            <div>
+              <span className="section-label">Endpoints reached</span>
+              {current.value.endpoints.length === 0 ? (
+                <p className="muted-note">None</p>
+              ) : (
+                <ul className="reach-list">
+                  {current.value.endpoints.map((e) => (
+                    <li key={`${e.method} ${e.path}`}>
+                      <span className={`method method-${e.method.toLowerCase()}`}>{e.method}</span>
+                      <span className="mono">{e.path}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
+              <span className="section-label">Tests reached</span>
+              <p className="muted-note">
+                {current.value.tests.length === 0
+                  ? 'None'
+                  : `${current.value.tests.length}: ${current.value.tests
+                      .slice(0, 4)
+                      .map((t) => `${t.type}.${t.name}`)
+                      .join(', ')}${current.value.tests.length > 4 ? ', …' : ''}`}
+              </p>
+            </div>
+          </div>
+
+          <div className="impact-controls">
+            <div className="segmented" role="tablist" aria-label="Direction">
+              {(['callers', 'callees'] as const).map((d) => (
+                <button
+                  key={d}
+                  role="tab"
+                  aria-selected={direction === d}
+                  className={direction === d ? 'active' : ''}
+                  onClick={() => setDirection(d)}
+                >
+                  {d === 'callers' ? 'Who calls it' : 'What it calls'}
+                </button>
+              ))}
+            </div>
+            <label className="check">
+              Depth{' '}
+              <select value={depth} onChange={(event) => setDepth(Number(event.target.value))}>
+                {[1, 2, 3, 4, 5, 6].map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {(direction === 'callers' ? current.value.callers : current.value.callees).children.length === 0 ? (
+            <p className="muted-note">
+              {direction === 'callers' ? 'Nothing in the repository calls it.' : 'It calls nothing in the repository.'}
+            </p>
+          ) : (
+            <ul className="route" aria-label={direction === 'callers' ? 'Callers' : 'Callees'}>
+              {(direction === 'callers' ? current.value.callers : current.value.callees).children.map((step) => (
+                <CallStop
+                  key={`${step.via}:${step.method.id}`}
+                  step={step}
+                  direction={direction}
+                  source={source}
+                  lineMap={lineMap}
+                  onOpen={open}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** A method of a call tree; its name opens it as the new centre */
+function CallStop({
+  step,
+  direction,
+  source,
+  lineMap,
+  onOpen,
+}: {
+  step: CallStep
+  direction: 'callers' | 'callees'
+  source: RepoSource
+  lineMap: LineMap | null
+  onOpen: (id: string) => void
+}) {
+  const line = lineMap?.lineOf(step.method.path) ?? null
+  const m = step.method
+  return (
+    <li className={`stop${step.children.length > 0 ? ' branch' : ''}`}>
+      <div className="stop-label">
+        {line ? <LineBullet line={line} small /> : <span className="stop-dot" aria-hidden="true" />}
+        <button className="link-button mono stop-name" title={`Show the calls of ${m.type}.${m.name}`} onClick={() => onOpen(m.id)}>
+          {m.type}.{m.signature}
+        </button>
+        {step.via === 'implemented-by' && <span className="match-badge">implementation</span>}
+        {step.through && <span className="match-badge">via {step.through}</span>}
+        {step.count > 1 && <span className="match-badge">×{step.count}</span>}
+        {!m.declared && <span className="match-badge">library</span>}
+        {m.test && <span className="match-badge">test</span>}
+        {step.repeated && <span className="match-badge">see above</span>}
+        {/* A caller links to where it makes the call; a callee to where it is declared */}
+        {direction === 'callers' && step.callLine > 0 ? (
+          <FileRef source={source} path={m.path} line={step.callLine} />
+        ) : (
+          m.declared && <FileRef source={source} path={m.path} line={m.line} />
+        )}
+      </div>
+      {step.children.length > 0 && (
+        <ul className="route">
+          {step.children.map((child) => (
+            <CallStop
+              key={`${child.via}:${child.method.id}`}
+              step={child}
+              direction={direction}
+              source={source}
+              lineMap={lineMap}
+              onOpen={onOpen}
+            />
+          ))}
+        </ul>
+      )}
+    </li>
+  )
 }
 
 /**

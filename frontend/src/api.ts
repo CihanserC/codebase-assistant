@@ -306,6 +306,55 @@ export interface ArchitectureView {
   }
 }
 
+/** A method of the call graph (Java) */
+export interface MethodRef {
+  /** "org.shop.OwnerController#processCreationForm(Owner, BindingResult)" */
+  id: string
+  type: string
+  /** "processCreationForm", or "new Owner" for a constructor */
+  name: string
+  signature: string
+  path: string
+  /** 0 for a method inherited from a library */
+  line: number
+  /** False for a method a repository type inherits from a library (Spring Data's save) */
+  declared: boolean
+  test: boolean
+}
+
+export interface CallStep {
+  method: MethodRef
+  via: 'root' | 'calls' | 'implemented-by'
+  /** A caller that calls the interface method this one implements: the interface */
+  through: string | null
+  /** Where the call is made, in the calling method's file */
+  callLine: number
+  count: number
+  repeated: boolean
+  children: CallStep[]
+}
+
+export interface Impact {
+  method: MethodRef
+  callers: CallStep
+  callees: CallStep
+  /** HTTP endpoints whose handlers' calls lead to the method */
+  endpoints: { method: string; path: string; handler: string; file: string; line: number }[]
+  /** Test methods whose calls lead to it */
+  tests: MethodRef[]
+}
+
+export const calls = {
+  search: (sourceId: number, q: string, tests: boolean) =>
+    request<MethodRef[]>(
+      `/api/sources/${sourceId}/calls/methods?${new URLSearchParams({ q, tests: String(tests), limit: '12' })}`,
+    ),
+  impact: (sourceId: number, method: string, depth: number, tests: boolean) =>
+    request<Impact>(
+      `/api/sources/${sourceId}/calls/impact?${new URLSearchParams({ method, depth: String(depth), tests: String(tests) })}`,
+    ),
+}
+
 const architectureUrl = (sourceId: number) => `/api/sources/${sourceId}/architecture`
 
 export const architecture = {

@@ -38,6 +38,11 @@ public class GraphBuilder {
 		fileTypes.forEach(type -> types.putIfAbsent(type.fqn(), type));
 	}
 
+	/** A type of the repository by its fully qualified name; null for anything else. */
+	TypeInfo type(String fqn) {
+		return types.get(fqn);
+	}
+
 	/** Folders that only hold tests, in the common layouts of the supported languages. */
 	private static final Set<String> TEST_FOLDERS = Set.of("test", "tests", "__tests__", "spec", "specs", "e2e");
 

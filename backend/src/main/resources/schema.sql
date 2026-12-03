@@ -59,3 +59,33 @@ CREATE TABLE IF NOT EXISTS architecture_rules (
     rules      TEXT        NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- The call graph (Java): methods, including those a repository type inherits from a library (declared = false),
+-- the calls between them, and which method overrides or implements which
+CREATE TABLE IF NOT EXISTS code_method (
+    source_id  BIGINT  NOT NULL REFERENCES repo_source (id) ON DELETE CASCADE,
+    id         TEXT    NOT NULL,
+    type_fqn   TEXT    NOT NULL,
+    name       TEXT    NOT NULL,
+    signature  TEXT    NOT NULL,
+    path       TEXT    NOT NULL,
+    start_line INT     NOT NULL,
+    end_line   INT     NOT NULL,
+    declared   BOOLEAN NOT NULL,
+    is_test    BOOLEAN NOT NULL,
+    PRIMARY KEY (source_id, id)
+);
+CREATE TABLE IF NOT EXISTS code_call (
+    source_id BIGINT NOT NULL REFERENCES repo_source (id) ON DELETE CASCADE,
+    caller    TEXT   NOT NULL,
+    callee    TEXT   NOT NULL,
+    line      INT    NOT NULL,
+    count     INT    NOT NULL,
+    PRIMARY KEY (source_id, caller, callee)
+);
+CREATE TABLE IF NOT EXISTS code_override (
+    source_id  BIGINT NOT NULL REFERENCES repo_source (id) ON DELETE CASCADE,
+    method     TEXT   NOT NULL,
+    overridden TEXT   NOT NULL,
+    PRIMARY KEY (source_id, method, overridden)
+);

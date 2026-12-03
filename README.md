@@ -30,6 +30,7 @@ Point it at a Git repository or a local folder. It indexes the code (Java, Kotli
 - **Code graph for six languages:** an interactive map of the types (extends / implements / uses) or of the packages of Java, Kotlin, C#, TypeScript, JavaScript and Python, in a layered folder diagram with categories, nested boxes and one arrow per pair of boxes (or as a force-directed map), with search, dependency direction and depth, dependency-cycle detection, an optional view of test classes, right-drag panning and a lock for rearranging nodes. Files without classes (React components, scripts, function libraries) appear as module nodes. "Show in graph" jumps from a cited source to its type, and "Explain" asks the assistant about the selected node.
 - **Repository overview:** an **Overview** tab that shows what a repository is made of, read from its files while indexing: languages, build files and frameworks, infrastructure from Compose files, entry points, the HTTP endpoints (Spring, JAX-RS, Express, NestJS, FastAPI, Flask, Django, ASP.NET, Gin/Echo), each with its route through the code (controller -> service -> repository -> entity), and the data model (JPA, SQL, Django, SQLAlchemy, Prisma, Entity Framework) as a table and an entity-relationship diagram. Structure metrics from the code graph point at the types most used, most dependent and largest, the coupling of each package and the cycles between packages. The overview is also indexed as one more chunk, so "what does this project use?" can be answered.
 - **Architecture rules:** layers (by type name, package or path) and rules such as `repository must not use controller, service` or `controller may only use service, entity`, written in YAML and edited in the Overview tab. They are checked against the code graph, with every breaking reference and a link to it. Until a repository has its own rules, defaults keep lower layers from depending on higher ones, and ask controllers to go through services only where the repository has services.
+- **Call graph (Java):** find a method and see who calls it, what it calls, and what a change to it reaches: the HTTP endpoints and the tests whose calls lead to it. Calls through an interface count for its implementations, and a method a repository type inherits from a library (Spring Data's `save`) is part of the graph.
 - **Layered guardrails:** prompt-injection attempts are blocked, and off-topic questions ("What is the capital of Turkey?") are rejected instead of being answered from the model's general knowledge.
 - **Scoped search:** ask across all repositories or just one.
 - **Follow-up questions:** "and where is it saved?" is rewritten into a standalone question from the last turns before the search, and the answer shows what was searched for.
@@ -140,6 +141,11 @@ rules:
 ```
 
 A type belongs to the first layer with a matching pattern: a pattern with a `/` matches the file's path, one with a `.` the package, any other the type name. Every edge of the code graph (uses, extends, implements) that starts in a layer is held against that layer's rules; types in no layer are left alone, so a rule set can describe only the part of a repository that has layers. A rule about a layer with no types is shown as not applying rather than as kept. The rules are stored per repository and checked on every request, so changing them needs no re-index; unreadable rules are rejected with the reason.
+
+### A call graph from the Java AST
+Each method's calls are read with JavaParser together with what they are made on: a field, parameter or local variable of a declared type (`var` takes the type of its initializer), a type (static calls, `new`), `this` or `super`, a method reference, or the result of another call (`service.find(name).getName()` follows `find`'s return type). Once every file is read, the receiver is resolved with the code graph's name resolution (imports, package, nesting) and the method is looked up by name and number of arguments in that type and its supertypes. A method a repository type inherits from a library becomes a method of that type, so "who calls `OwnerRepository.save`" can be asked; calls on library types (`String`, `List`) are dropped.
+
+There is no full type inference: overloads with the same number of arguments are not told apart, a lambda's parameters have no type, and a call through a reflective or generated proxy is invisible. A call to an interface method counts for every implementation, since the code cannot tell which one runs. The reach of a change (endpoints and tests) is searched up to ten calls away; tests that go through HTTP (MockMvc) instead of calling the code do not appear.
 
 ### Similarity is not relevance: layered guardrails
 Measuring top similarity scores on the indexed Spring PetClinic repo showed something surprising:
@@ -290,6 +296,8 @@ An answer that hits one of the limits ends with a short note saying so.
 | `GET` | `/api/sources/{id}/graph?mode=types&tests=false` | Code graph; `mode` is `types` or `packages` |
 | `GET` | `/api/sources/{id}/graph/locate?path=...` | The types declared in a file |
 | `POST` | `/api/sources/{id}/graph/rebuild` | Build the graph again from the files, without re-embedding (`409` while indexing) |
+| `GET` | `/api/sources/{id}/calls/methods?q=save` | Methods of the call graph (Java) whose name or `Type.name` contains `q` |
+| `GET` | `/api/sources/{id}/calls/impact?method=...&depth=3` | Who calls the method and what it calls (as trees), and the endpoints and tests a change to it reaches |
 | `GET`, `PUT`, `DELETE` | `/api/sources/{id}/architecture` | The architecture rules in effect and their violations; `PUT {"rules": "<yaml>"}` saves the repository's own rules (`400` with the reason when they cannot be read), `DELETE` goes back to the defaults |
 | `GET` | `/api/sources/{id}/overview` | Languages, frameworks, entry points, endpoints and data model (`overview` is `null` until indexed or rebuilt), plus structure metrics from the code graph |
 | `GET` | `/api/info` | The active chat model and whether it runs locally |
@@ -329,7 +337,8 @@ backend/src/main/java/dev/codebase/assistant/
 ├── source/          # Repositories: REST API, status tracking (repo_source table)
 ├── ingestion/       # Indexing pipeline: clone, walk files, embed, store
 │   └── chunking/    # Java (AST), Markdown, OpenAPI and plain-text chunkers
-├── graph/           # Code graph: one extractor per language, resolution, storage, graph API
+├── graph/           # Code graph: one extractor per language, resolution, storage, graph API; the Java call graph
+├── calls/           # Call graph queries: callers, callees, the endpoints and tests a change reaches
 ├── overview/        # Repository overview: stack, endpoints, data model, structure metrics
 ├── architecture/    # Architecture rules: layers, rules in YAML, checks against the code graph
 └── chat/            # RAG: hybrid retrieval, guardrails, prompt, answer limits, streaming
@@ -361,9 +370,10 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Model info:** local versus hosted model detection for `/api/info`.
 - **Answer limits:** token, repetition and time limits on a streamed answer.
 - **Code graph (Java):** inheritance and uses resolved through imports and the same package, nested types, edge weights, test classes, unparsable files.
+- **Call graph:** calls on fields, parameters, `var` and `this`; static calls, constructors, `super`, method references and chained calls; methods inherited from a library; nested types; overrides; callers through an interface, callees through implementations, methods reached twice, and the endpoints and tests a change reaches.
 - **Architecture rules:** parsing and its error messages, layers by name, package, path and entity (the first match wins), path and package globs, "must not use" and "may only use", rules about empty layers, and the defaults.
 - **Overview:** frameworks from build files, endpoints with class-level prefixes in several frameworks, the types a handler method uses (Spring, NestJS, Kotlin expression bodies) and endpoint routes through a graph (interfaces to implementations, repeated types, cycles), entities and their relations, entry points, and the package metrics and cycles of a small graph.
-- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it, and only changed files reach the embedding model), architecture rules through the API (defaults, own rules, a rejected rule set, back to the defaults) and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
+- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it, and only changed files reach the embedding model), architecture rules through the API (defaults, own rules, a rejected rule set, back to the defaults), the call graph API (a method search and the endpoint a repository method reaches) and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
 - **Code graph (Kotlin, C#, TypeScript, JavaScript, Python):** a small project per language, with relative imports, barrel files, nested classes, module nodes, test-file detection, comment and string blanking, and minified or vendored files.
 
 ## Retrieval evaluation
@@ -395,6 +405,8 @@ The hybrid search only changes questions that name identifiers: "Where is `findP
 - [x] Repository overview: stack, endpoints, data model and structure metrics
 - [x] The route of each endpoint through the code: controller -> service -> repository -> entity
 - [x] Architecture rules with a report of the references that break them
+- [x] Call graph for Java: callers, callees and the reach of a change
+- [ ] Call graph for Kotlin, C#, TypeScript and Python
 - [ ] Grafana dashboard for the metrics
 - [ ] Code graph for Go, Rust, PHP, Ruby and Swift, and for Kotlin files with only top-level functions
 

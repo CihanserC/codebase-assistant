@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 
 import dev.codebase.assistant.architecture.ArchitectureController.ArchitectureView;
+import dev.codebase.assistant.calls.CallTrees.Impact;
+import dev.codebase.assistant.calls.CallTrees.MethodRef;
 import dev.codebase.assistant.chat.ChatService.SourceRef;
 import dev.codebase.assistant.graph.GraphRepository;
 import dev.codebase.assistant.ingestion.IngestionService;
@@ -269,6 +271,37 @@ class IndexingIT {
 		assertThat(embeddings.embedded.get() - before)
 			.isEqualTo(chunkCount(first.id(), third.indexRun(), IngestionService.OVERVIEW_PATH));
 		assertThat(third.chunkCount()).isEqualTo(second.chunkCount());
+	}
+
+	@Test
+	void theCallGraphTellsWhatAChangeReaches(@TempDir Path repo) throws Exception {
+		writeSpringProject(repo);
+		RepoSource source = indexed(repo);
+		String base = "/api/sources/" + source.id() + "/calls";
+
+		List<MethodRef> found = http.get()
+			.uri(base + "/methods?q={q}", "OwnerRepository.save")
+			.retrieve()
+			.body(new ParameterizedTypeReference<List<MethodRef>>() {
+			});
+		assertThat(found).extracting(MethodRef::id).containsExactly("shop.OwnerRepository#save(Owner)");
+
+		Impact impact = http.get()
+			.uri(base + "/impact?method={m}&depth=3", "shop.OwnerRepository#save(Owner)")
+			.retrieve()
+			.body(Impact.class);
+		assertThat(impact.callers().children()).singleElement().satisfies(caller -> {
+			assertThat(caller.method().id()).isEqualTo("shop.OwnerController#processCreationForm(Owner)");
+			assertThat(caller.callLine()).isEqualTo(19);
+		});
+		// The endpoint comes from the stored overview, matched with the handler method
+		assertThat(impact.endpoints()).extracting(e -> e.method() + " " + e.path()).containsExactly("POST /owners/new");
+
+		var missing = http.get()
+			.uri(base + "/impact?method={m}", "shop.Nothing#here()")
+			.retrieve()
+			.toBodilessEntity();
+		assertThat(missing.getStatusCode().value()).isEqualTo(404);
 	}
 
 	@Test

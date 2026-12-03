@@ -2759,3 +2759,144 @@ summary.rule-head:focus-visible {
   flex: 1 1 12rem;
   min-width: 0;
 }
+
+/* Calls: find a method, then its callers or callees as a route, and what a change to it reaches */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.check input {
+  accent-color: var(--ink);
+}
+
+.check select {
+  padding: 2px 6px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  background: var(--ground);
+  color: var(--text);
+  font: inherit;
+}
+
+.method-results {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  list-style: none;
+}
+
+.method-results > li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.method-results > li.muted-note {
+  padding: 8px 12px;
+}
+
+.method-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.method-result:hover,
+.method-result:focus-visible {
+  background: var(--rail);
+}
+
+.method-result .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.impact {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+}
+
+.impact-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.impact-head > div {
+  min-width: 0;
+}
+
+.impact-name {
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.impact-reach {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 24px;
+}
+
+.impact-reach .muted-note {
+  margin: 4px 0 0;
+}
+
+.reach-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reach-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reach-list .mono {
+  overflow-wrap: anywhere;
+}
+
+.impact-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.impact .route .stop-name {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.link-button.mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.impact-reach p {
+  overflow-wrap: anywhere;
+}

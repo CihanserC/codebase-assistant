@@ -14,10 +14,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import dev.codebase.assistant.graph.CallGraphBuilder;
+import dev.codebase.assistant.graph.CallGraphBuilder.CallGraph;
+import dev.codebase.assistant.graph.CallRepository;
 import dev.codebase.assistant.graph.GraphBuilder;
 import dev.codebase.assistant.graph.GraphBuilder.Graph;
 import dev.codebase.assistant.graph.GraphRepository;
 import dev.codebase.assistant.graph.GraphExtractors;
+import dev.codebase.assistant.graph.JavaCallExtractor;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import dev.codebase.assistant.ingestion.RepoLoader.FileList;
 import dev.codebase.assistant.ingestion.RepoLoader.Workspace;
@@ -67,6 +71,10 @@ public class IngestionService {
 
 	private final GraphExtractors graphExtractors = new GraphExtractors();
 
+	private final JavaCallExtractor callExtractor = new JavaCallExtractor();
+
+	private final CallRepository callGraphs;
+
 	private final int maxFiles;
 
 	private final long maxFileBytes;
@@ -75,7 +83,8 @@ public class IngestionService {
 	private final String embeddingModel;
 
 	public IngestionService(SourceRepository sources, RepoLoader loader, ChunkingService chunking,
-			VectorStore vectorStore, ChunkRepository chunks, GraphRepository graphs, OverviewRepository overviews,
+			VectorStore vectorStore, ChunkRepository chunks, GraphRepository graphs, CallRepository callGraphs,
+			OverviewRepository overviews,
 			@Value("${assistant.ingestion.max-files}") int maxFiles,
 			@Value("${assistant.ingestion.max-file-bytes}") long maxFileBytes,
 			@Value("${spring.ai.ollama.embedding.model:}") String embeddingModel) {
@@ -85,6 +94,7 @@ public class IngestionService {
 		this.vectorStore = vectorStore;
 		this.chunks = chunks;
 		this.graphs = graphs;
+		this.callGraphs = callGraphs;
 		this.overviews = overviews;
 		this.maxFiles = maxFiles;
 		this.maxFileBytes = maxFileBytes;
@@ -228,6 +238,7 @@ public class IngestionService {
 			}
 			Graph graph = builder.build();
 			graphs.replace(sourceId, graph);
+			buildCalls(sourceId, root, files, builder);
 			sources.markGraphBuilt(sourceId);
 			log.info("Code graph: {} types, {} edges", graph.nodes().size(), graph.edges().size());
 			return graph;
@@ -235,6 +246,28 @@ public class IngestionService {
 		catch (RuntimeException ex) {
 			log.warn("Building the code graph failed", ex);
 			return null;
+		}
+	}
+
+	/** The calls between methods (Java only, for now); like the graph, a failure is logged and leaves no calls. */
+	private void buildCalls(long sourceId, Path root, List<Path> files, GraphBuilder types) {
+		try {
+			CallGraphBuilder builder = new CallGraphBuilder(types);
+			for (Path file : files) {
+				String path = relativePath(root, file);
+				if (path.endsWith(".java")) {
+					String content = readText(file);
+					if (content != null) {
+						builder.add(callExtractor.extract(path, content));
+					}
+				}
+			}
+			CallGraph graph = builder.build();
+			callGraphs.replace(sourceId, graph);
+			log.info("Call graph: {} methods, {} calls", graph.methods().size(), graph.calls().size());
+		}
+		catch (RuntimeException ex) {
+			log.warn("Building the call graph failed", ex);
 		}
 	}
 
