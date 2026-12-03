@@ -193,3 +193,31 @@ export const OverviewIcon = () => (
     <path d="M3 9h18M9 9v11" />
   </Icon>
 )
+
+export const TourIcon = () => (
+  <Icon>
+    <path d="M4 21V4" />
+    <path d="M4 4h12l-2 4 2 4H4" />
+  </Icon>
+)
+
+export const BranchIcon = () => (
+  <Icon>
+    <circle cx="6" cy="5" r="2" />
+    <circle cx="6" cy="19" r="2" />
+    <circle cx="18" cy="8" r="2" />
+    <path d="M6 7v10M18 10c0 4-6 3-11.5 7" />
+  </Icon>
+)
+
+export const DownloadIcon = () => (
+  <Icon>
+    <path d="M12 3v12M7 10l5 5 5-5M4 20h16" />
+  </Icon>
+)
+
+export const FlameIcon = () => (
+  <Icon>
+    <path d="M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.5 1.5 1.5 2.5 2.5 2.5-.5-3 0-5.5.5-8Z" />
+  </Icon>
+)

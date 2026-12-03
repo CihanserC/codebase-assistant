@@ -28,7 +28,7 @@ public class InfoController {
 		return describe(environment);
 	}
 
-	static Info describe(Environment environment) {
+	public static Info describe(Environment environment) {
 		String provider = environment.getProperty("spring.ai.model.chat", "ollama");
 		String modelProperty = switch (provider) {
 			case "openai" -> "spring.ai.openai.chat.options.model";

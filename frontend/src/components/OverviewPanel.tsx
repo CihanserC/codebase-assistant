@@ -16,10 +16,13 @@ import {
   type RepoSource,
   type TypeMetrics,
 } from '../api'
-import { fileUrl, timeAgo } from '../format'
+import { timeAgo } from '../format'
 import { useLineMap, type LineMap } from '../lines'
 import { LineBullet } from './Bullet'
-import { ChatIcon, ChevronIcon, ExternalIcon, RefreshIcon, SearchIcon } from './icons'
+import { FileRef } from './FileRef'
+import { Hotspots } from './Hotspots'
+import { PackageSummaries } from './PackageSummaries'
+import { ChatIcon, ChevronIcon, RefreshIcon, SearchIcon } from './icons'
 
 interface Props {
   source: RepoSource | undefined
@@ -80,6 +83,7 @@ export default function OverviewPanel({ source, theme, onAsk, onSourcesChanged }
       {view.overview ? (
         <>
           <Stack overview={view.overview} />
+          {view.metrics.types > 0 && <PackageSummaries source={source} onAsk={onAsk} />}
           <EntryPoints overview={view.overview} source={source} />
           <Endpoints overview={view.overview} chains={view.chains ?? []} source={source} onAsk={onAsk} />
           <DataModel overview={view.overview} source={source} theme={theme} onAsk={onAsk} />
@@ -95,6 +99,7 @@ export default function OverviewPanel({ source, theme, onAsk, onSourcesChanged }
       )}
       {view.overview && hasCallGraph(view.overview) && <Calls source={source} onAsk={onAsk} />}
       {view.metrics.types > 0 && <ArchitectureRules source={source} onAsk={onAsk} />}
+      <Hotspots source={source} onAsk={onAsk} />
       <Structure view={view} source={source} onAsk={onAsk} />
     </main>
   )
@@ -141,21 +146,6 @@ function Rebuild({ source, onDone }: { source: RepoSource; onDone: () => void })
       </button>
       {error && <p className="error">{error}</p>}
     </section>
-  )
-}
-
-/** A link to the file on GitHub/GitLab when the repository is hosted there, else the plain path */
-function FileRef({ source, path, line }: { source: RepoSource; path: string; line?: number }) {
-  const url = fileUrl(source.location, path, line ?? null, line ?? null, source.commitSha)
-  const label = `${path}${line ? `:${line}` : ''}`
-  return url ? (
-    <a className="file-ref" href={url} target="_blank" rel="noreferrer" title={label}>
-      <bdi>{label}</bdi> <ExternalIcon />
-    </a>
-  ) : (
-    <span className="file-ref" title={label}>
-      <bdi>{label}</bdi>
-    </span>
   )
 }
 

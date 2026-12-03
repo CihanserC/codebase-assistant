@@ -2,6 +2,7 @@ package dev.codebase.assistant.source;
 
 import java.util.List;
 
+import dev.codebase.assistant.history.GitRepositories;
 import dev.codebase.assistant.ingestion.IngestionService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -28,9 +29,12 @@ public class SourceController {
 
 	private final IngestionService ingestion;
 
-	public SourceController(SourceRepository sources, IngestionService ingestion) {
+	private final GitRepositories git;
+
+	public SourceController(SourceRepository sources, IngestionService ingestion, GitRepositories git) {
 		this.sources = sources;
 		this.ingestion = ingestion;
+		this.git = git;
 	}
 
 	@GetMapping
@@ -64,6 +68,7 @@ public class SourceController {
 		}
 		ingestion.deleteChunks(id);
 		sources.delete(id);
+		git.delete(source);
 	}
 
 	private RepoSource startIndexing(long id) {

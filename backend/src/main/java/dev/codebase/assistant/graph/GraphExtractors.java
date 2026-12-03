@@ -41,7 +41,7 @@ public class GraphExtractors {
 		return List.of();
 	}
 
-	static boolean looksGenerated(String content) {
+	public static boolean looksGenerated(String content) {
 		int lineStart = 0;
 		for (int i = 0; i <= content.length(); i++) {
 			if (i == content.length() || content.charAt(i) == '\n') {

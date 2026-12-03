@@ -8,6 +8,12 @@ import java.util.List;
 import java.util.Map;
 
 import dev.codebase.assistant.architecture.ArchitectureController.ArchitectureView;
+import dev.codebase.assistant.changes.ChangeService.ChangeReport;
+import dev.codebase.assistant.changes.ChangeService.Refs;
+import dev.codebase.assistant.history.HistoryController.HotspotView;
+import dev.codebase.assistant.summary.SummaryService.SummaryView;
+import dev.codebase.assistant.tour.TourBuilder.Tour;
+import dev.codebase.assistant.tour.TourBuilder.TourStep;
 import dev.codebase.assistant.calls.CallTrees;
 import dev.codebase.assistant.calls.CallTrees.Impact;
 import dev.codebase.assistant.calls.CallTrees.MethodRef;
@@ -44,10 +50,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The whole application against a real PostgreSQL with pgvector (in Docker): the schema, indexing through the REST
  * API, the vector and full-text search, re-indexing and deletion. The embedding model is replaced by
- * {@link HashingEmbeddingModel}, so no Ollama is needed; the chat model is never called.
+ * {@link HashingEmbeddingModel}, so no Ollama is needed; the chat model is a fake that only writes summaries.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
-		"spring.ai.model.embedding=none", "spring.ai.ollama.init.pull-model-strategy=never",
+		"spring.ai.model.embedding=none", "spring.ai.model.chat=none", "spring.ai.ollama.init.pull-model-strategy=never",
 		// The hashed vectors are less similar than real embeddings; every chunk sharing a word must stay a candidate
 		"assistant.retrieval.similarity-threshold=0.05" })
 @Testcontainers
@@ -69,6 +75,11 @@ class IndexingIT {
 			return new HashingEmbeddingModel();
 		}
 
+		@Bean
+		FakeChatModel chatModel() {
+			return new FakeChatModel();
+		}
+
 	}
 
 	@Value("${local.server.port}")
@@ -85,6 +96,9 @@ class IndexingIT {
 
 	@Autowired
 	HashingEmbeddingModel embeddings;
+
+	@Autowired
+	FakeChatModel chat;
 
 	RestClient http;
 
@@ -368,6 +382,114 @@ class IndexingIT {
 	}
 
 	@Test
+	void summariesAreWrittenOnceAndAgainOnlyWhenThePackageChanges(@TempDir Path repo) throws Exception {
+		writeSpringProject(repo);
+		RepoSource source = indexed(repo);
+		int before = chat.calls();
+
+		SummaryView first = summarized(source.id());
+
+		assertThat(first.progress().error()).isNull();
+		assertThat(first.packages()).singleElement().satisfies(pkg -> {
+			assertThat(pkg.name()).isEqualTo("shop");
+			assertThat(pkg.summary()).startsWith("Summary of Package: shop");
+			assertThat(pkg.stale()).isFalse();
+		});
+		assertThat(first.repository().summary()).startsWith("Summary of Repository:");
+		assertThat(chat.calls() - before).isEqualTo(2);
+		// The package's types reached the model, and the repository summary builds on the package's
+		assertThat(chat.lastPrompt()).contains("<repository>").contains("- shop: Summary of Package: shop");
+
+		// Nothing changed: nothing is asked again
+		SummaryView again = summarized(source.id());
+		assertThat(again.progress().written()).isZero();
+		assertThat(chat.calls() - before).isEqualTo(2);
+
+		// A new method changes the package, and so the repository above it
+		Files.writeString(repo.resolve("src/main/java/shop/OwnerRepository.java"), """
+				package shop;
+
+				public interface OwnerRepository {
+				    void save(Owner owner);
+				    void delete(Owner owner);
+				}
+				""");
+		reindexed(source.id());
+		SummaryView changed = http.get().uri("/api/sources/{id}/summaries", source.id()).retrieve().body(SummaryView.class);
+		assertThat(changed.packages().get(0).stale()).isTrue();
+		assertThat(changed.repository().stale()).isTrue();
+		assertThat(summarized(source.id()).progress().written()).isEqualTo(2);
+		assertThat(chat.calls() - before).isEqualTo(4);
+	}
+
+	@Test
+	void theHistoryGivesHotspotsATourAndTheChangesOfABranch(@TempDir Path repo) throws Exception {
+		writeSpringProject(repo);
+		try (GitFixture git = GitFixture.init(repo)) {
+			git.commit("Start", "Ada");
+			git.write("src/main/java/shop/OwnerController.java", Files.readString(
+					repo.resolve("src/main/java/shop/OwnerController.java")).replace("return \"owners/list\";",
+							"if (owners == null) {\n            return \"error\";\n        }\n        return \"owners/list\";"));
+			git.commit("Guard the list", "Bob");
+			git.branch("feature");
+			git.write("src/main/java/shop/OwnerController.java", Files.readString(
+					repo.resolve("src/main/java/shop/OwnerController.java")).replace("owners.save(owner);",
+							"owners.save(owner);\n        owners.save(owner);"));
+			git.commit("Save twice", "Bob");
+			git.checkout("main");
+		}
+		RepoSource source = indexed(repo);
+		assertThat(source.commitSha()).isNotNull();
+
+		HotspotView hotspots = http.post().uri("/api/sources/{id}/hotspots", source.id()).retrieve().body(HotspotView.class);
+		assertThat(hotspots.report().commits()).isEqualTo(2);
+		assertThat(hotspots.report().branch()).isEqualTo("main");
+		assertThat(hotspots.report().hotspots().get(0).path()).isEqualTo("src/main/java/shop/OwnerController.java");
+		assertThat(hotspots.report().hotspots().get(0).worstMethod().name()).isEqualTo("OwnerController.showList()");
+		// Kept, through the JSONB column and back
+		HotspotView stored = http.get().uri("/api/sources/{id}/hotspots", source.id()).retrieve().body(HotspotView.class);
+		assertThat(stored.report()).isEqualTo(hotspots.report());
+
+		Tour tour = http.get().uri("/api/sources/{id}/tour", source.id()).retrieve().body(Tour.class);
+		assertThat(tour.steps()).extracting(TourStep::kind).contains("about", "request", "data", "hotspots");
+		var guide = http.get().uri("/api/sources/{id}/tour/guide.md", source.id()).retrieve().toEntity(String.class);
+		assertThat(guide.getHeaders().getContentType().toString()).startsWith("text/markdown");
+		assertThat(guide.getHeaders().getContentDisposition().getFilename()).endsWith("-onboarding.md");
+		assertThat(guide.getBody()).startsWith("# Onboarding guide: ").contains("## 1. What this repository is");
+
+		Refs refs = http.get().uri("/api/sources/{id}/changes/refs", source.id()).retrieve().body(Refs.class);
+		assertThat(refs.branches()).containsExactly("main", "feature");
+		ChangeReport change = http.get()
+			.uri("/api/sources/{id}/changes?head={head}", source.id(), "feature")
+			.retrieve()
+			.body(ChangeReport.class);
+		assertThat(change.commitCount()).isEqualTo(1);
+		assertThat(change.analysis().methods()).singleElement().satisfies(method -> {
+			assertThat(method.method().name()).isEqualTo("processCreationForm");
+			assertThat(method.change()).isEqualTo("modified");
+		});
+		assertThat(change.analysis().endpoints()).extracting(e -> e.method() + " " + e.path())
+			.containsExactly("POST /owners/new");
+		// The file is the most changed one of the history
+		assertThat(change.analysis().files()).singleElement().satisfies(file -> assertThat(file.hotspot()).isTrue());
+
+		var unknown = http.get().uri("/api/sources/{id}/changes?head=nope", source.id()).retrieve().toBodilessEntity();
+		assertThat(unknown.getStatusCode().value()).isEqualTo(404);
+	}
+
+	@Test
+	void aFolderWithoutGitHasNoHistory(@TempDir Path repo) throws Exception {
+		writeSpringProject(repo);
+		RepoSource source = indexed(repo);
+
+		var response = http.post().uri("/api/sources/{id}/hotspots", source.id()).retrieve().toBodilessEntity();
+
+		assertThat(response.getStatusCode().value()).isEqualTo(409);
+		HotspotView none = http.get().uri("/api/sources/{id}/hotspots", source.id()).retrieve().body(HotspotView.class);
+		assertThat(none.report()).isNull();
+	}
+
+	@Test
 	void deletingASourceRemovesItsChunksGraphAndOverview(@TempDir Path repo) throws Exception {
 		writeSpringProject(repo);
 		RepoSource source = indexed(repo);
@@ -386,6 +508,21 @@ class IndexingIT {
 	}
 
 	// --- helpers ---
+
+	/** Starts writing the summaries and waits until they are written. */
+	private SummaryView summarized(long id) throws InterruptedException {
+		var started = http.post().uri("/api/sources/{id}/summaries", id).retrieve().toBodilessEntity();
+		assertThat(started.getStatusCode().value()).isEqualTo(202);
+		long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+		while (System.nanoTime() < deadline) {
+			SummaryView view = http.get().uri("/api/sources/{id}/summaries", id).retrieve().body(SummaryView.class);
+			if (!view.progress().running()) {
+				return view;
+			}
+			Thread.sleep(100);
+		}
+		throw new AssertionError("The summaries of " + id + " were still being written after 30 s");
+	}
 
 	private RepoSource indexed(Path folder) throws InterruptedException {
 		RepoSource accepted = http.post()

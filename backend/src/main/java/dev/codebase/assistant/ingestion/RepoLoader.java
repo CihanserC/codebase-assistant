@@ -142,11 +142,17 @@ public class RepoLoader {
 		}
 	}
 
-	static boolean isGitUrl(String location) {
+	/** Whether indexing leaves out folders of this name (dependencies, build output, IDE settings). */
+	public static boolean isIgnoredDir(String name) {
+		return IGNORED_DIRS.contains(name);
+	}
+
+	public static boolean isGitUrl(String location) {
 		return location.startsWith("https://") || location.startsWith("http://") || location.startsWith("git@");
 	}
 
-	private static boolean isIndexable(String fileName) {
+	/** Whether a file of this name is indexed (by its extension or a known name, without lock files). */
+	public static boolean isIndexable(String fileName) {
 		String name = fileName.toLowerCase(Locale.ROOT);
 		if (IGNORED_FILES.contains(name)) {
 			return false;

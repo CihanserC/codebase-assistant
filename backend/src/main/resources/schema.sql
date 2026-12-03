@@ -89,3 +89,22 @@ CREATE TABLE IF NOT EXISTS code_override (
     overridden TEXT   NOT NULL,
     PRIMARY KEY (source_id, method, overridden)
 );
+
+-- Hotspots (often changed and complex code) from the Git history, read when asked for, as JSON
+CREATE TABLE IF NOT EXISTS repo_hotspots (
+    source_id BIGINT      PRIMARY KEY REFERENCES repo_source (id) ON DELETE CASCADE,
+    data      JSONB       NOT NULL,
+    built_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Summaries a model wrote of each package (and, under the name '*', of the whole repository). input_hash is a hash
+-- of what the model was given, so a summary is written again only when its package changed.
+CREATE TABLE IF NOT EXISTS package_summary (
+    source_id    BIGINT      NOT NULL REFERENCES repo_source (id) ON DELETE CASCADE,
+    package_name TEXT        NOT NULL,
+    input_hash   TEXT        NOT NULL,
+    summary      TEXT        NOT NULL,
+    model        TEXT        NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (source_id, package_name)
+);

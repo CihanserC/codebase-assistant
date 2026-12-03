@@ -54,9 +54,12 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      # Git histories (hotspots, comparing branches) are kept between restarts
+      ASSISTANT_GIT_CACHE_DIR: /home/app/git-cache
     volumes:
       # Local folders to index: put them in ./repos and add "/repos/<folder>" in the UI
       - ${REPOS_DIR:-./repos}:/repos:ro
+      - gitcache:/home/app/git-cache
     ports:
       - "127.0.0.1:8080:8080"
 
@@ -71,3 +74,4 @@ services:
 volumes:
   pgdata:
   ollama:
+  gitcache:

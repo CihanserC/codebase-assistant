@@ -56,7 +56,7 @@ public class GraphBuilder {
 			"(?:test_.*|.*_test|.*\\.(?:test|spec)|.*[a-z0-9](?:Test|Tests|Spec))\\.\\w+");
 
 	/** Test sources are hidden from the graph by default: they use everything and would clutter it. */
-	static boolean isTestPath(String path) {
+	public static boolean isTestPath(String path) {
 		String normalized = path.replace('\\', '/');
 		String[] segments = normalized.split("/");
 		for (int i = 0; i < segments.length - 1; i++) {

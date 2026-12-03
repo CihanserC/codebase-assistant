@@ -100,11 +100,23 @@ public class ArchitectureController {
 			.map(stored -> stored.overview().entities().stream().map(Overview.Entity::name).collect(Collectors.toSet()))
 			.orElse(Set.of());
 		Stored own = rules.find(id).orElse(null);
+		Effective effective = effective(own == null ? null : own.rules(), nodes, edges, entityNames);
+		return new ArchitectureView(effective.rules(), own != null, own == null ? null : own.updatedAt(),
+				effective.report());
+	}
+
+	/** The rules in effect and how the graph keeps them. */
+	public record Effective(String rules, Report report) {
+	}
+
+	/**
+	 * Checks a graph against a repository's own rules, or without them against the defaults, which ask controllers to
+	 * go through services only where there are services.
+	 */
+	public static Effective effective(String own, List<NodeRow> nodes, List<EdgeRow> edges, Set<String> entityNames) {
 		if (own != null) {
-			return new ArchitectureView(own.rules(), true, own.updatedAt(),
-					RuleChecker.check(RuleSet.parse(own.rules()), nodes, edges, entityNames));
+			return new Effective(own, RuleChecker.check(RuleSet.parse(own), nodes, edges, entityNames));
 		}
-		// The defaults ask controllers to go through services only where there are services
 		String text = RuleSet.defaults(false);
 		Report report = RuleChecker.check(RuleSet.parse(text), nodes, edges, entityNames);
 		boolean hasServices = report.layers().stream().anyMatch(layer -> layer.name().equals("service") && layer.types() > 0);
@@ -112,7 +124,7 @@ public class ArchitectureController {
 			text = RuleSet.defaults(true);
 			report = RuleChecker.check(RuleSet.parse(text), nodes, edges, entityNames);
 		}
-		return new ArchitectureView(text, false, null, report);
+		return new Effective(text, report);
 	}
 
 	private void requireSource(long id) {

@@ -31,6 +31,10 @@ Point it at a Git repository or a local folder. It indexes the code (Java, Kotli
 - **Repository overview:** an **Overview** tab that shows what a repository is made of, read from its files while indexing: languages, build files and frameworks, infrastructure from Compose files, entry points, the HTTP endpoints (Spring, JAX-RS, Express, NestJS, FastAPI, Flask, Django, ASP.NET, Gin/Echo), each with its route through the code (controller -> service -> repository -> entity), and the data model (JPA, SQL, Django, SQLAlchemy, Prisma, Entity Framework) as a table and an entity-relationship diagram. Structure metrics from the code graph point at the types most used, most dependent and largest, the coupling of each package and the cycles between packages. The overview is also indexed as one more chunk, so "what does this project use?" can be answered.
 - **Architecture rules:** layers (by type name, package or path) and rules such as `repository must not use controller, service` or `controller may only use service, entity`, written in YAML and edited in the Overview tab. They are checked against the code graph, with every breaking reference and a link to it. Until a repository has its own rules, defaults keep lower layers from depending on higher ones, and ask controllers to go through services only where the repository has services.
 - **Call graph for six languages:** Java from its syntax tree; Kotlin, C#, TypeScript, JavaScript and Python from their text. Find a method and see who calls it, what it calls, and what a change to it reaches: the HTTP endpoints and the tests whose calls lead to it. Calls through an interface count for its implementations, and a method a repository type inherits from a library (Spring Data's `save`) is part of the graph.
+- **Package summaries:** the chat model summarizes each package from its types, methods and relations, from the deepest packages up so each builds on its subpackages, and then the whole repository. Summaries are stored with a hash of what the model was given, so writing them again only asks about the packages that changed (and those above them).
+- **Hotspots:** files that are both complex and often changed, from the Git history: commits, authors and lines changed per file (following renames, without merge commits), times a complexity count of the code, with the most complex method of each file.
+- **Guided tour and onboarding guide:** a **Tour** tab walks a newcomer through the repository in eight stops: what it is, where it starts, how the code is laid out, the types everything depends on, one request followed through the code, the data model, the tests and the code that changes most. It downloads as a Markdown onboarding guide with links to the files.
+- **Branch and pull request analysis:** a **Changes** tab compares a branch, tag, commit or GitHub pull request (`#12`) with where it branched off: the methods it adds, changes and removes, the endpoints and tests they reach, the packages that depend on them, the architecture rules it breaks or repairs, the package cycles it closes and the hotspots it touches. Both sides are parsed from Git, so the branch needs no indexing.
 - **Layered guardrails:** prompt-injection attempts are blocked, and off-topic questions ("What is the capital of Turkey?") are rejected instead of being answered from the model's general knowledge.
 - **Scoped search:** ask across all repositories or just one.
 - **Follow-up questions:** "and where is it saved?" is rewritten into a standalone question from the last turns before the search, and the answer shows what was searched for.
@@ -148,6 +152,13 @@ Each method's calls are read with JavaParser together with what they are made on
 There is no full type inference: overloads with the same number of arguments are not told apart, a lambda's parameters have no type, and a call through a reflective or generated proxy is invisible. A call to an interface method counts for every implementation, since the code cannot tell which one runs. The reach of a change (endpoints and tests) is searched up to ten calls away; tests that go through HTTP (MockMvc) instead of calling the code do not appear.
 
 Kotlin, C#, TypeScript, JavaScript and Python have no parser here, so their calls are read from the text into the same raw form, and resolved by the same code. The methods and functions come from the chunker's declaration finder (also interface methods without a body, and arrow functions); in each body every `name(` is a call whose receiver is read backwards (`this.repo.save(`, `self.repo.save(`, `owners.find(id).describe(`, `new Owner(`, `Owner(` in Kotlin and Python, `super().__init__(`). Variable types come from declarations (`IOwnerRepository repo`, `repo: OwnerRepository`), from constructor calls (`val owner = Owner(name)`), from `self.repo = repo`, and from the return type of a call (`const owner = await service.create(name)` with `Promise<Owner>` unwrapped). An unqualified call that is no method of its class is looked up among the functions of its module and the functions it imports (`from app.services import create_owner`, `import { normalize } from '../util/names'`, `import app.repository as repository`). These calls carry no number of arguments, since default and optional parameters are common, so methods are matched by name; a lambda's parameters and an array's elements have no type, and a value a module exports (a store, a constant) is not followed.
+
+### History, summaries, a tour and a branch, from what is already there
+Indexing clones a Git URL with depth 1 and deletes it, so the history is read separately when asked for: a bare mirror of every branch is kept in `assistant.git.cache-dir` (a volume in Docker) and fetched again when used after a minute; a local folder uses its own `.git`. The hotspots walk the default branch back (at most `assistant.history.max-commits` commits, optionally only the last months): a merge commit is left out, since its branch's commits are counted already, and so are the lines of a commit that touches more than 100 files (a reformat or a move). Complexity is the number of decision points (`if`, loops, `case`, `catch`, `&&`, `||`, the ternary operator) outside comments and strings, so it needs no parser; the score multiplies change frequency and complexity, each relative to the highest.
+
+A comparison reads both commits from Git (the head and its merge base with the base branch, so newer commits of the base are not part of the change) and builds both code and call graphs in memory, the way indexing does. A changed line range marks the methods it falls into, on its own side: a method of the head is added or changed, one only in the base is removed. Their reach comes from the call graph of their side, the architecture rules are checked on both graphs (the violations of the head that the base does not have are new), and so are the package cycles.
+
+The package summaries are the only part that needs the model. The digest of a package lists its types with their methods and the packages around it, plus its subpackages' summaries, so a parent is summarized after its children and a change below makes the summaries above it stale. The tour uses no model at all: every stop comes from the overview, the graphs and the hotspots, and the summaries replace the plain description of a package once they exist.
 
 ### Similarity is not relevance: layered guardrails
 Measuring top similarity scores on the indexed Spring PetClinic repo showed something surprising:
@@ -279,6 +290,8 @@ All settings are in [`backend/src/main/resources/application.properties`](backen
 | `assistant.answer.timeout-seconds` | `180` | An answer still being generated after this is stopped |
 | `assistant.ingestion.max-files` | `3000` | Maximum number of files per repository |
 | `assistant.ingestion.max-file-bytes` | `300000` | Larger files are skipped |
+| `assistant.git.cache-dir` | temp folder | Where the Git mirrors for hotspots and comparisons are kept |
+| `assistant.history.max-commits` | `3000` | Commits read for the hotspots |
 
 Environment variables for the hosted profiles: `SPRING_PROFILES_ACTIVE` (`openai` or `anthropic`), `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`.
 
@@ -303,6 +316,11 @@ An answer that hits one of the limits ends with a short note saying so.
 | `GET` | `/api/sources/{id}/calls/impact?method=...&depth=3` | Who calls the method and what it calls (as trees), and the endpoints and tests a change to it reaches |
 | `GET`, `PUT`, `DELETE` | `/api/sources/{id}/architecture` | The architecture rules in effect and their violations; `PUT {"rules": "<yaml>"}` saves the repository's own rules (`400` with the reason when they cannot be read), `DELETE` goes back to the defaults |
 | `GET` | `/api/sources/{id}/overview` | Languages, frameworks, entry points, endpoints and data model (`overview` is `null` until indexed or rebuilt), plus structure metrics from the code graph |
+| `GET`, `POST` | `/api/sources/{id}/summaries` | The package and repository summaries with what is stale and the progress; `POST` writes the missing and stale ones in the background (`202`, `409` while running) |
+| `GET`, `POST` | `/api/sources/{id}/hotspots?months=0` | The last hotspot report; `POST` reads the Git history again (`409` for a folder without Git) |
+| `GET` | `/api/sources/{id}/tour` | The guided tour; `/tour/guide.md` is the same as a Markdown onboarding guide |
+| `GET` | `/api/sources/{id}/changes/refs` | The branches, the default one first |
+| `GET` | `/api/sources/{id}/changes?head=feature&base=main` | What `head` (branch, tag, commit or `#12`) changes since it branched off `base` (the default branch when left out) |
 | `GET` | `/api/info` | The active chat model and whether it runs locally |
 | `GET` | `/actuator/health`, `/actuator/metrics`, `/actuator/prometheus` | Health and metrics |
 
@@ -344,9 +362,13 @@ backend/src/main/java/dev/codebase/assistant/
 ├── calls/           # Call graph from the text (Kotlin, C#, TS/JS, Python); callers, callees, reach of a change
 ├── overview/        # Repository overview: stack, endpoints, data model, structure metrics
 ├── architecture/    # Architecture rules: layers, rules in YAML, checks against the code graph
+├── history/         # Git mirrors, change history and hotspots
+├── changes/         # Comparing a branch or pull request with where it branched off
+├── summary/         # Package and repository summaries written by the chat model
+├── tour/            # The guided tour and the onboarding guide
 └── chat/            # RAG: hybrid retrieval, guardrails, prompt, answer limits, streaming
 backend/src/main/resources/prompts/   # Versioned prompts
-frontend/src/                         # React UI (sources sidebar, chat, overview, graph)
+frontend/src/                         # React UI (sources sidebar, chat, overview, tour, graph, changes)
 backend/Dockerfile, frontend/Dockerfile   # Images for the application (frontend served by nginx)
 docker-compose.yml                    # PostgreSQL + pgvector, Ollama, backend, frontend
 ```
@@ -377,7 +399,10 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Call graph from the text:** a small project per language (TypeScript, Python, Kotlin, C#) with fields, constructor and `self` assignments, interfaces and their implementations, `super` and `base`, unwrapped `Promise`/`Task` return types, imported functions and modules, arrow functions, a file named like its function, and values a module exports.
 - **Architecture rules:** parsing and its error messages, layers by name, package, path and entity (the first match wins), path and package globs, "must not use" and "may only use", rules about empty layers, and the defaults.
 - **Overview:** frameworks from build files, endpoints with class-level prefixes in several frameworks, the types a handler method uses (Spring, NestJS, Kotlin expression bodies) and endpoint routes through a graph (interfaces to implementations, repeated types, cycles), entities and their relations, entry points, and the package metrics and cycles of a small graph.
-- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it, and only changed files reach the embedding model), architecture rules through the API (defaults, own rules, a rejected rule set, back to the defaults), the call graph API (a method search and the endpoint a repository method reaches) and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
+- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it, and only changed files reach the embedding model), architecture rules through the API (defaults, own rules, a rejected rule set, back to the defaults), the call graph API (a method search and the endpoint a repository method reaches), package summaries with a fake chat model (written once, written again only for a changed package and what is above it), hotspots, the tour, the guide and a branch comparison of a Git folder, and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
+- **History and hotspots:** decision points outside comments and strings, churn per file in a real Git repository (renames followed, merges left out, the commit and date limits), the ranking and the most complex method, refs and pull requests, and a mirrored repository fetched again only after a while.
+- **Branch comparison:** a feature branch in a real Git repository compared with where it branched off while the default branch moved on: changed, new and removed methods, the endpoints and tests they reach, dependent packages, a broken rule, and a branch that repairs it.
+- **Tour and summaries:** every stop of the tour of a small Spring project, the Markdown guide with links, the package digests from the deepest up, and the cleaning of a model's summary.
 - **Code graph (Kotlin, C#, TypeScript, JavaScript, Python):** a small project per language, with relative imports, barrel files, nested classes, module nodes, test-file detection, comment and string blanking, and minified or vendored files.
 
 ## Retrieval evaluation
@@ -411,6 +436,7 @@ The hybrid search only changes questions that name identifiers: "Where is `findP
 - [x] Architecture rules with a report of the references that break them
 - [x] Call graph: callers, callees and the reach of a change (Java, Kotlin, C#, TypeScript, JavaScript, Python)
 - [x] Endpoint routes method by method
+- [x] Package summaries, hotspots from the Git history, a guided tour with an onboarding guide, and branch and pull request analysis
 - [ ] Grafana dashboard for the metrics
 - [ ] Code graph for Go, Rust, PHP, Ruby and Swift, and for Kotlin files with only top-level functions
 

@@ -366,3 +366,152 @@ export const architecture = {
     request<ArchitectureView>(architectureUrl(sourceId), { method: 'PUT', body: JSON.stringify({ rules }) }),
   reset: (sourceId: number) => request<ArchitectureView>(architectureUrl(sourceId), { method: 'DELETE' }),
 }
+
+/** A summary the chat model wrote of a package, or of the whole repository */
+export interface PackageSummary {
+  name: string
+  types: number
+  /** The nearest enclosing package that is summarized too */
+  parent: string | null
+  /** Null when the package was never summarized */
+  summary: string | null
+  /** The package changed since: summarizing again rewrites it */
+  stale: boolean
+  createdAt: string | null
+}
+
+export interface SummaryView {
+  repository: PackageSummary | null
+  packages: PackageSummary[]
+  progress: { running: boolean; done: number; total: number; written: number; error: string | null }
+  /** "ollama:qwen2.5-coder:3b" */
+  model: string
+}
+
+export const summaries = {
+  get: (sourceId: number) => request<SummaryView>(`/api/sources/${sourceId}/summaries`),
+  /** Starts writing the missing and stale summaries in the background */
+  start: (sourceId: number) => request<SummaryView>(`/api/sources/${sourceId}/summaries`, { method: 'POST' }),
+}
+
+export interface Hotspot {
+  path: string
+  language: string
+  commits: number
+  authors: number
+  added: number
+  removed: number
+  lastChange: string | null
+  /** Lines of code, without blank and comment lines */
+  lines: number
+  /** Decision points of the whole file */
+  complexity: number
+  /** Change frequency times complexity, both relative to the highest: 0 to 1 */
+  score: number
+  worstMethod: { name: string; line: number; complexity: number } | null
+  test: boolean
+}
+
+export interface HotspotView {
+  report: {
+    branch: string
+    headSha: string
+    /** 0: the whole history */
+    months: number
+    commits: number
+    truncated: boolean
+    from: string | null
+    to: string | null
+    authors: number
+    filesChanged: number
+    hotspots: Hotspot[]
+  } | null
+  builtAt: string | null
+}
+
+export const hotspots = {
+  get: (sourceId: number) => request<HotspotView>(`/api/sources/${sourceId}/hotspots`),
+  analyze: (sourceId: number, months: number) =>
+    request<HotspotView>(`/api/sources/${sourceId}/hotspots?months=${months}`, { method: 'POST' }),
+}
+
+export interface TourStop {
+  label: string
+  detail: string | null
+  path: string
+  line: number
+}
+
+export interface TourStep {
+  kind: 'about' | 'entry' | 'layout' | 'core' | 'request' | 'data' | 'tests' | 'hotspots'
+  title: string
+  text: string
+  stops: TourStop[]
+  /** A question to ask the chat about the step */
+  question: string
+}
+
+export interface Tour {
+  repository: string
+  /** The model's summary of the repository, when it was written */
+  summary: string | null
+  steps: TourStep[]
+}
+
+export const tour = {
+  get: (sourceId: number) => request<Tour>(`/api/sources/${sourceId}/tour`),
+  guideUrl: (sourceId: number) => `/api/sources/${sourceId}/tour/guide.md`,
+}
+
+export interface ChangedMethod {
+  method: MethodRef
+  change: 'added' | 'modified' | 'removed'
+  callers: number
+  endpoints: number
+  tests: number
+}
+
+export interface RuleViolation {
+  rule: string
+  violation: { from: RuleTypeRef; to: RuleTypeRef; kind: string; weight: number }
+}
+
+export interface ChangeReport {
+  base: { ref: string; sha: string }
+  head: { ref: string; sha: string }
+  /** Where the head branched off; null when the two have no common history */
+  mergeBase: string | null
+  commitCount: number
+  commits: { sha: string; message: string; author: string; when: string }[]
+  analysis: {
+    files: {
+      path: string
+      oldPath: string | null
+      change: 'added' | 'modified' | 'deleted' | 'renamed' | 'copied'
+      added: number
+      removed: number
+      language: string | null
+      test: boolean
+      /** Among the hotspots of the last history report */
+      hotspot: boolean
+    }[]
+    methods: ChangedMethod[]
+    /** Endpoints the change reaches, with the changed methods it reaches them through */
+    endpoints: { method: string; path: string; handler: string; file: string; line: number; via: string[] }[]
+    tests: MethodRef[]
+    packages: { name: string; changedTypes: string[]; dependents: number; dependentPackages: string[] }[]
+    newViolations: RuleViolation[]
+    fixedViolations: RuleViolation[]
+    newCycles: string[][]
+    /** More methods changed than were followed */
+    truncated: boolean
+  }
+}
+
+export const changes = {
+  refs: (sourceId: number) => request<{ defaultBranch: string; branches: string[] }>(`/api/sources/${sourceId}/changes/refs`),
+  compare: (sourceId: number, head: string, base: string) =>
+    request<ChangeReport>(
+      `/api/sources/${sourceId}/changes?${new URLSearchParams(base ? { head, base } : { head })}`,
+    ),
+}
