@@ -37,8 +37,20 @@ public record Overview(List<Language> languages, List<BuildFile> buildFiles, Lis
 	 * @param method GET, POST, ..., or ANY
 	 * @param handler "OwnerController#processCreationForm", or the file name for inline handlers
 	 * @param framework "spring", "jax-rs", "express", "nestjs", "fastapi", "flask", "django", "aspnet", "go"
+	 * @param uses the simple names of the types the handler method uses (see HandlerUses); null when they are not
+	 * known, also in overviews stored before they were read
 	 */
-	public record Endpoint(String method, String path, String handler, String framework, String file, int line) {
+	public record Endpoint(String method, String path, String handler, String framework, String file, int line,
+			List<String> uses) {
+
+		public Endpoint(String method, String path, String handler, String framework, String file, int line) {
+			this(method, path, handler, framework, file, line, null);
+		}
+
+		Endpoint withUses(List<String> uses) {
+			return new Endpoint(method, path, handler, framework, file, line, uses);
+		}
+
 	}
 
 	/**

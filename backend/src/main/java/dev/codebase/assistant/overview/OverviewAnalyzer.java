@@ -92,7 +92,9 @@ public class OverviewAnalyzer {
 			readme = content.length() > 4000 ? content.substring(0, 4000) : content;
 		}
 		try {
-			endpoints.addAll(endpointExtractor.extract(path, content));
+			for (Endpoint endpoint : endpointExtractor.extract(path, content)) {
+				endpoints.add(endpoint.withUses(HandlerUses.of(path, content, endpoint)));
+			}
 			entities.addAll(entityExtractor.extract(path, content));
 			entryPoints(path, name, content);
 		}
@@ -212,6 +214,14 @@ public class OverviewAnalyzer {
 	 * and "what is the data model?" then find one place that answers them.
 	 */
 	public static String describe(String repositoryName, Overview overview) {
+		return describe(repositoryName, overview, null);
+	}
+
+	/**
+	 * @param chains what each endpoint goes through (see {@link EndpointChains}), in the order of the endpoints; null
+	 * to list the endpoints with their handlers only
+	 */
+	public static String describe(String repositoryName, Overview overview, List<EndpointChains.Step> chains) {
 		StringBuilder text = new StringBuilder("Repository overview of ").append(repositoryName).append("\n\n");
 		if (!overview.languages().isEmpty()) {
 			text.append("Languages: ")
@@ -238,11 +248,15 @@ public class OverviewAnalyzer {
 				.append('\n');
 		}
 		if (!overview.endpoints().isEmpty()) {
-			text.append("\nHTTP endpoints (").append(overview.endpoints().size()).append("):\n");
-			overview.endpoints()
-				.stream()
-				.limit(60)
-				.forEach(e -> text.append(e.method()).append(' ').append(e.path()).append(" -> ").append(e.handler()).append('\n'));
+			text.append("\nHTTP endpoints (").append(overview.endpoints().size())
+				.append(chains == null ? "" : ", with the types each one goes through").append("):\n");
+			for (int i = 0; i < Math.min(60, overview.endpoints().size()); i++) {
+				Endpoint e = overview.endpoints().get(i);
+				EndpointChains.Step chain = chains == null || i >= chains.size() ? null : chains.get(i);
+				List<String> lines = chain == null ? List.of(e.method() + " " + e.path() + " -> " + e.handler())
+						: EndpointChains.describe(e, chain, 3);
+				lines.forEach(line -> text.append(line).append('\n'));
+			}
 		}
 		if (!overview.entities().isEmpty()) {
 			text.append("\nData model (").append(overview.entities().size()).append(" entities):\n");

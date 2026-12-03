@@ -10,6 +10,7 @@ import java.util.Map;
 import dev.codebase.assistant.chat.ChatService.SourceRef;
 import dev.codebase.assistant.graph.GraphRepository;
 import dev.codebase.assistant.ingestion.IngestionService;
+import dev.codebase.assistant.overview.EndpointChains;
 import dev.codebase.assistant.overview.OverviewController.OverviewView;
 import dev.codebase.assistant.source.RepoSource;
 import dev.codebase.assistant.source.SourceRepository;
@@ -124,6 +125,25 @@ class IndexingIT {
 		});
 		assertThat(view.builtAt()).isNotNull();
 		assertThat(view.metrics().types()).isGreaterThanOrEqualTo(3);
+
+		// The endpoint's way through the stored graph: what the handler method uses, then the entity
+		int create = view.overview().endpoints().stream().map(e -> e.method() + " " + e.path()).toList()
+			.indexOf("POST /owners/new");
+		assertThat(view.overview().endpoints().get(create).uses()).containsExactly("Owner", "OwnerRepository");
+		var chain = view.chains().get(create);
+		assertThat(chain.name()).isEqualTo("OwnerController");
+		// The handler takes the entity as its parameter and saves it through the repository
+		assertThat(chain.children()).extracting(EndpointChains.Step::name)
+			.containsExactlyInAnyOrder("OwnerRepository", "Owner");
+		assertThat(chain.children()).filteredOn(step -> step.name().equals("OwnerRepository"))
+			.singleElement()
+			.satisfies(repository -> assertThat(repository.children()).extracting(EndpointChains.Step::name)
+				.containsExactly("Owner"));
+		// ... and in the overview chunk the chat model reads
+		assertThat(jdbc.sql("SELECT content FROM vector_store WHERE metadata->>'sourceId' = ? AND metadata->>'path' = ?")
+			.params(String.valueOf(source.id()), IngestionService.OVERVIEW_PATH)
+			.query(String.class)
+			.single()).contains("POST /owners/new -> OwnerController#processCreationForm -> OwnerRepository -> Owner");
 	}
 
 	@Test

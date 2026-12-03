@@ -2502,3 +2502,103 @@ a.file-ref:hover {
     align-items: flex-start;
   }
 }
+
+/* An endpoint's route through the code: the handler's type, then each type it reaches, as stops on a line */
+.toggle-cell {
+  width: 32px;
+  padding-right: 0;
+}
+
+.icon-button.chevron svg {
+  transition: transform 120ms ease;
+}
+
+.icon-button.chevron[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+.ov-table tr.open td {
+  border-bottom-color: transparent;
+}
+
+.route-row td {
+  max-width: none;
+  padding: 2px 8px 14px 40px;
+}
+
+.route-row .muted-note {
+  margin: 0 0 8px;
+}
+
+.route {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.route .route {
+  margin-left: 9px;
+  padding-left: 18px;
+}
+
+.stop {
+  position: relative;
+  padding: 3px 0;
+}
+
+/* The line down to the next stop, and the branch across to this one; the last stop of a branch ends the line */
+.route .route > .stop::before,
+.route .route > .stop::after {
+  content: '';
+  position: absolute;
+  left: -18px;
+}
+
+.route .route > .stop::before {
+  top: 0;
+  bottom: 0;
+  border-left: 3px solid var(--rule-strong);
+}
+
+.route .route > .stop:last-child::before {
+  bottom: auto;
+  height: 17px;
+}
+
+.route .route > .stop::after {
+  top: 14px;
+  width: 14px;
+  border-top: 3px solid var(--rule-strong);
+}
+
+.stop-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 24px;
+}
+
+.stop-dot {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+.stop-name {
+  font-weight: 700;
+}
+
+.stop-label .file-ref {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.match-badge.entity {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
+}

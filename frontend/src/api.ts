@@ -199,7 +199,16 @@ export interface Overview {
   frameworks: string[]
   infrastructure: string[]
   entryPoints: { kind: string; name: string; path: string; line: number }[]
-  endpoints: { method: string; path: string; handler: string; framework: string; file: string; line: number }[]
+  endpoints: {
+    method: string
+    path: string
+    handler: string
+    framework: string
+    file: string
+    line: number
+    /** The types the handler method uses; null when they could not be read (another language, an older index) */
+    uses: string[] | null
+  }[]
   entities: {
     name: string
     table: string | null
@@ -241,11 +250,28 @@ export interface ArchitectureMetrics {
   references: number
 }
 
+/** A type on the way of a request, from the handler's type along the code graph */
+export interface ChainStep {
+  fqn: string
+  name: string
+  kind: string
+  path: string
+  line: number
+  via: 'handler' | 'uses' | 'implemented-by'
+  /** A persisted type: the chain ends here */
+  entity: boolean
+  /** Shown with its own steps elsewhere in the same chain */
+  repeated: boolean
+  children: ChainStep[]
+}
+
 export interface OverviewView {
   /** Null for a repository indexed before overviews existed: a graph rebuild creates it */
   overview: Overview | null
   builtAt: string | null
   metrics: ArchitectureMetrics
+  /** One per endpoint, in the same order; null where the handler's type is not in the code graph */
+  chains: (ChainStep | null)[]
 }
 
 export const getOverview = (sourceId: number) => request<OverviewView>(`/api/sources/${sourceId}/overview`)

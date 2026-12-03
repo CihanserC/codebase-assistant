@@ -1,8 +1,12 @@
 package dev.codebase.assistant.overview;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 
 import dev.codebase.assistant.graph.GraphRepository;
+import dev.codebase.assistant.graph.GraphRepository.EdgeRow;
+import dev.codebase.assistant.graph.GraphRepository.NodeRow;
+import dev.codebase.assistant.overview.EndpointChains.Step;
 import dev.codebase.assistant.overview.ArchitectureMetrics.Metrics;
 import dev.codebase.assistant.overview.OverviewRepository.Stored;
 import dev.codebase.assistant.source.SourceRepository;
@@ -22,8 +26,10 @@ public class OverviewController {
 	/**
 	 * @param overview null for a repository indexed before overviews existed (a graph rebuild creates it)
 	 * @param metrics computed from the code graph, without tests
+	 * @param chains what each endpoint goes through, in the order of the overview's endpoints; null where the
+	 * handler's type is not in the code graph
 	 */
-	public record OverviewView(Overview overview, OffsetDateTime builtAt, Metrics metrics) {
+	public record OverviewView(Overview overview, OffsetDateTime builtAt, Metrics metrics, List<Step> chains) {
 	}
 
 	private final OverviewRepository overviews;
@@ -44,9 +50,14 @@ public class OverviewController {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Source " + id + " not found");
 		}
 		Stored stored = overviews.find(id).orElse(null);
-		Metrics metrics = ArchitectureMetrics.compute(graphs.nodes(id, false), graphs.edges(id, false));
-		return new OverviewView(stored == null ? null : stored.overview(), stored == null ? null : stored.builtAt(),
-				metrics);
+		List<NodeRow> nodes = graphs.nodes(id, false);
+		List<EdgeRow> edges = graphs.edges(id, false);
+		Metrics metrics = ArchitectureMetrics.compute(nodes, edges);
+		if (stored == null) {
+			return new OverviewView(null, null, metrics, List.of());
+		}
+		Overview overview = stored.overview();
+		return new OverviewView(overview, stored.builtAt(), metrics, EndpointChains.of(overview, nodes, edges));
 	}
 
 }

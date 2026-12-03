@@ -23,6 +23,7 @@ import dev.codebase.assistant.ingestion.RepoLoader.FileList;
 import dev.codebase.assistant.ingestion.RepoLoader.Workspace;
 import dev.codebase.assistant.ingestion.chunking.ChunkingService;
 import dev.codebase.assistant.ingestion.chunking.CodeChunk;
+import dev.codebase.assistant.overview.EndpointChains;
 import dev.codebase.assistant.overview.Overview;
 import dev.codebase.assistant.overview.OverviewAnalyzer;
 import dev.codebase.assistant.overview.OverviewRepository;
@@ -141,7 +142,7 @@ public class IngestionService {
 			if (overview != null) {
 				// One more chunk that answers "what is this project?", "which endpoints?", "what is the data model?"
 				for (CodeChunk chunk : chunking.fit(new CodeChunk(OVERVIEW_PATH, "overview", "Repository overview", null,
-						null, OverviewAnalyzer.describe(source.name(), overview)))) {
+						null, OverviewAnalyzer.describe(source.name(), overview, endpointChains(sourceId, overview))))) {
 					batch.add(toDocument(source, run, chunk, null));
 				}
 			}
@@ -233,6 +234,17 @@ public class IngestionService {
 		}
 		catch (RuntimeException ex) {
 			log.warn("Building the code graph failed", ex);
+			return null;
+		}
+	}
+
+	/** From the graph just stored; null (endpoints without chains) when it cannot be read. */
+	private List<EndpointChains.Step> endpointChains(long sourceId, Overview overview) {
+		try {
+			return EndpointChains.of(overview, graphs.nodes(sourceId, false), graphs.edges(sourceId, false));
+		}
+		catch (RuntimeException ex) {
+			log.warn("Could not trace the endpoints through the graph: {}", ex.getMessage());
 			return null;
 		}
 	}

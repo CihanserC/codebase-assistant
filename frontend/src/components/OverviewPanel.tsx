@@ -1,9 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { Core } from 'cytoscape'
 import cytoscape from '../cytoscapeSetup'
-import { api, getOverview, type Overview, type OverviewView, type RepoSource, type TypeMetrics } from '../api'
+import {
+  api,
+  getOverview,
+  type ChainStep,
+  type Overview,
+  type OverviewView,
+  type RepoSource,
+  type TypeMetrics,
+} from '../api'
 import { fileUrl, timeAgo } from '../format'
-import { ChatIcon, ExternalIcon, RefreshIcon, SearchIcon } from './icons'
+import { useLineMap, type LineMap } from '../lines'
+import { LineBullet } from './Bullet'
+import { ChatIcon, ChevronIcon, ExternalIcon, RefreshIcon, SearchIcon } from './icons'
 
 interface Props {
   source: RepoSource | undefined
@@ -60,7 +70,7 @@ export default function OverviewPanel({ source, theme, onAsk, onSourcesChanged }
         <>
           <Stack overview={view.overview} />
           <EntryPoints overview={view.overview} source={source} />
-          <Endpoints overview={view.overview} source={source} onAsk={onAsk} />
+          <Endpoints overview={view.overview} chains={view.chains ?? []} source={source} onAsk={onAsk} />
           <DataModel overview={view.overview} source={source} theme={theme} onAsk={onAsk} />
         </>
       ) : (
@@ -222,13 +232,33 @@ function EntryPoints({ overview, source }: { overview: Overview; source: RepoSou
   )
 }
 
-function Endpoints({ overview, source, onAsk }: { overview: Overview; source: RepoSource; onAsk: (q: string) => void }) {
+function Endpoints({
+  overview,
+  chains,
+  source,
+  onAsk,
+}: {
+  overview: Overview
+  chains: (ChainStep | null)[]
+  source: RepoSource
+  onAsk: (q: string) => void
+}) {
   const [query, setQuery] = useState('')
+  // Indexes into overview.endpoints, so a row stays open while the filter changes
+  const [open, setOpen] = useState<ReadonlySet<number>>(new Set())
+  const lineMap = useLineMap(source)
   if (overview.endpoints.length === 0) return null
   const needle = query.trim().toLowerCase()
-  const shown = overview.endpoints.filter(
-    (e) => !needle || `${e.method} ${e.path} ${e.handler}`.toLowerCase().includes(needle),
-  )
+  const shown = overview.endpoints
+    .map((endpoint, index) => ({ endpoint, index }))
+    .filter(({ endpoint: e }) => !needle || `${e.method} ${e.path} ${e.handler}`.toLowerCase().includes(needle))
+  const toggle = (index: number) =>
+    setOpen((current) => {
+      const next = new Set(current)
+      if (next.has(index)) next.delete(index)
+      else next.add(index)
+      return next
+    })
   return (
     <section className="overview-section">
       <div className="section-head">
@@ -244,6 +274,7 @@ function Endpoints({ overview, source, onAsk }: { overview: Overview; source: Re
         <table className="ov-table">
           <thead>
             <tr>
+              <th aria-label="Route" />
               <th>Method</th>
               <th>Path</th>
               <th>Handler</th>
@@ -252,31 +283,98 @@ function Endpoints({ overview, source, onAsk }: { overview: Overview; source: Re
             </tr>
           </thead>
           <tbody>
-            {shown.map((e, i) => (
-              <tr key={i}>
-                <td>
-                  <span className={`method method-${e.method.toLowerCase()}`}>{e.method}</span>
-                </td>
-                <td className="mono">{e.path}</td>
-                <td className="mono">{e.handler}</td>
-                <td>
-                  <FileRef source={source} path={e.file} line={e.line} />
-                </td>
-                <td>
-                  <button
-                    className="icon-button"
-                    title="Ask about this endpoint"
-                    onClick={() => onAsk(`What does the endpoint ${e.method} ${e.path} (${e.handler}) do, step by step?`)}
-                  >
-                    <ChatIcon />
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {shown.map(({ endpoint: e, index }) => {
+              const chain = chains[index] ?? null
+              const expanded = open.has(index)
+              const routeId = `route-${index}`
+              return (
+                <Fragment key={index}>
+                  <tr className={expanded ? 'open' : undefined}>
+                    <td className="toggle-cell">
+                      {chain && (
+                        <button
+                          className="icon-button chevron"
+                          aria-expanded={expanded}
+                          aria-controls={routeId}
+                          title={expanded ? 'Hide the route through the code' : 'Show the route through the code'}
+                          onClick={() => toggle(index)}
+                        >
+                          <ChevronIcon />
+                        </button>
+                      )}
+                    </td>
+                    <td>
+                      <span className={`method method-${e.method.toLowerCase()}`}>{e.method}</span>
+                    </td>
+                    <td className="mono">{e.path}</td>
+                    <td className="mono">{e.handler}</td>
+                    <td>
+                      <FileRef source={source} path={e.file} line={e.line} />
+                    </td>
+                    <td>
+                      <button
+                        className="icon-button"
+                        title="Ask about this endpoint"
+                        onClick={() =>
+                          onAsk(`What does the endpoint ${e.method} ${e.path} (${e.handler}) do, step by step?`)
+                        }
+                      >
+                        <ChatIcon />
+                      </button>
+                    </td>
+                  </tr>
+                  {chain && expanded && (
+                    <tr className="route-row" id={routeId}>
+                      <td colSpan={6}>
+                        <p className="muted-note">
+                          {e.uses
+                            ? `What ${e.handler.split('#')[1] ?? e.handler} uses, then everything those types use.`
+                            : `Everything ${chain.name} uses: the handler's own calls could not be read.`}
+                        </p>
+                        <ul className="route" aria-label={`Route of ${e.method} ${e.path}`}>
+                          <RouteStop step={chain} source={source} lineMap={lineMap} />
+                        </ul>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
+            })}
           </tbody>
         </table>
       </div>
     </section>
+  )
+}
+
+const VIA_LABEL: Record<ChainStep['via'], string | null> = {
+  handler: 'handler',
+  uses: null,
+  'implemented-by': 'implementation',
+}
+
+/** One stop of an endpoint's route: a type, coloured by its folder's line as in the graph, then the stops after it */
+function RouteStop({ step, source, lineMap }: { step: ChainStep; source: RepoSource; lineMap: LineMap | null }) {
+  const line = lineMap?.lineOf(step.path) ?? null
+  const via = VIA_LABEL[step.via]
+  return (
+    <li className={`stop${step.children.length > 0 ? ' branch' : ''}`}>
+      <div className="stop-label">
+        {line ? <LineBullet line={line} small /> : <span className="stop-dot" aria-hidden="true" />}
+        <span className="mono stop-name">{step.name}</span>
+        {via && <span className="match-badge">{via}</span>}
+        {step.entity && <span className="match-badge entity">entity</span>}
+        {step.repeated && <span className="match-badge">see above</span>}
+        <FileRef source={source} path={step.path} line={step.line} />
+      </div>
+      {step.children.length > 0 && (
+        <ul className="route">
+          {step.children.map((child) => (
+            <RouteStop key={`${child.via}:${child.fqn}`} step={child} source={source} lineMap={lineMap} />
+          ))}
+        </ul>
+      )}
+    </li>
   )
 }
 
