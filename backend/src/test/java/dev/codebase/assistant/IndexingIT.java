@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
+import dev.codebase.assistant.architecture.ArchitectureController.ArchitectureView;
 import dev.codebase.assistant.chat.ChatService.SourceRef;
 import dev.codebase.assistant.graph.GraphRepository;
 import dev.codebase.assistant.ingestion.IngestionService;
@@ -268,6 +269,58 @@ class IndexingIT {
 		assertThat(embeddings.embedded.get() - before)
 			.isEqualTo(chunkCount(first.id(), third.indexRun(), IngestionService.OVERVIEW_PATH));
 		assertThat(third.chunkCount()).isEqualTo(second.chunkCount());
+	}
+
+	@Test
+	void architectureRulesAreCheckedAgainstTheStoredGraph(@TempDir Path repo) throws Exception {
+		writeSpringProject(repo);
+		RepoSource source = indexed(repo);
+		String uri = "/api/sources/" + source.id() + "/architecture";
+
+		// The defaults: no service layer here, so a controller calling a repository is the design
+		ArchitectureView defaults = http.get().uri(uri).retrieve().body(ArchitectureView.class);
+		assertThat(defaults.custom()).isFalse();
+		assertThat(defaults.report().rules()).noneMatch(rule -> rule.rule().startsWith("controller"))
+			.allSatisfy(rule -> assertThat(rule.count()).isZero());
+		assertThat(defaults.report().layers()).anySatisfy(layer -> {
+			assertThat(layer.name()).isEqualTo("entity");
+			assertThat(layer.types()).isEqualTo(1);
+		});
+
+		// The repository's own rules
+		ArchitectureView own = http.put()
+			.uri(uri)
+			.body(Map.of("rules", """
+					layers:
+					  controller: ["*Controller"]
+					  repository: ["**/*Repository.java"]
+					rules:
+					  - controller must not use repository
+					"""))
+			.retrieve()
+			.body(ArchitectureView.class);
+		assertThat(own.custom()).isTrue();
+		assertThat(own.updatedAt()).isNotNull();
+		assertThat(own.report().rules()).singleElement().satisfies(rule -> {
+			assertThat(rule.count()).isEqualTo(1);
+			assertThat(rule.violations().get(0).from().name()).isEqualTo("OwnerController");
+			assertThat(rule.violations().get(0).to().name()).isEqualTo("OwnerRepository");
+		});
+		assertThat(http.get().uri(uri).retrieve().body(ArchitectureView.class).rules()).contains("**/*Repository.java");
+
+		// Rules that cannot be read are not saved, and the answer says why
+		var invalid = http.put()
+			.uri(uri)
+			.body(Map.of("rules", "layers:\n  a: ['*A']\nrules:\n  - a must not use b\n"))
+			.retrieve()
+			.toEntity(Map.class);
+		assertThat(invalid.getStatusCode().value()).isEqualTo(400);
+		assertThat(invalid.getBody()).containsEntry("detail",
+				"Rule \"a must not use b\": there is no layer \"b\"");
+		assertThat(http.get().uri(uri).retrieve().body(ArchitectureView.class).custom()).isTrue();
+
+		ArchitectureView reset = http.delete().uri(uri).retrieve().body(ArchitectureView.class);
+		assertThat(reset.custom()).isFalse();
 	}
 
 	@Test

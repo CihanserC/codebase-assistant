@@ -2616,3 +2616,140 @@ a.file-ref:hover {
   background: var(--ink);
   color: var(--on-ink);
 }
+
+/* Architecture rules: one line per rule, kept or broken, with the breaking references under a broken one */
+.ghost-button.primary {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.ghost-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.chip.outline.muted {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.rules-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rules-editor textarea {
+  width: 100%;
+  resize: vertical;
+  font-size: 13px;
+  line-height: 1.5;
+  tab-size: 2;
+}
+
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rule-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule-list > li {
+  border-bottom: 1px solid var(--rule);
+}
+
+.rule-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 0;
+}
+
+summary.rule-head {
+  cursor: pointer;
+  list-style: none;
+}
+
+summary.rule-head::-webkit-details-marker {
+  display: none;
+}
+
+summary.rule-head:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* A kept rule is a green bullet; a broken one shows how often it is broken, in red */
+.rule-status {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 12px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.rule-status.ok {
+  background: var(--ok);
+}
+
+.rule-status.broken {
+  background: var(--danger);
+}
+
+.violations {
+  margin: 0 0 10px 34px;
+  padding: 0;
+  list-style: none;
+}
+
+.violations > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 4px 0;
+}
+
+.violations .file-ref {
+  max-width: 100%;
+}
+
+.rule-status.idle {
+  border: 2px solid var(--rule-strong);
+  color: var(--muted);
+}
+
+.rule-list > li.idle .mono {
+  color: var(--muted);
+}
+
+.section-head .ghost-button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.rule-head .muted-note {
+  flex-basis: auto;
+}
+
+@media (max-width: 640px) {
+  .rule-head {
+    flex-wrap: wrap;
+  }
+
+  .rule-head .muted-note {
+    flex-basis: 100%;
+    padding-left: 34px;
+  }
+}

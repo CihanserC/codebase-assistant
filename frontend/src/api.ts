@@ -275,3 +275,43 @@ export interface OverviewView {
 }
 
 export const getOverview = (sourceId: number) => request<OverviewView>(`/api/sources/${sourceId}/overview`)
+
+/** A type of the code graph, in the layer its rules gave it */
+export interface RuleTypeRef {
+  fqn: string
+  name: string
+  layer: string | null
+  path: string
+  line: number
+}
+
+export interface ArchitectureView {
+  /** The YAML in effect: the repository's own rules, or the defaults */
+  rules: string
+  custom: boolean
+  updatedAt: string | null
+  report: {
+    layers: { name: string; patterns: string[]; types: number }[]
+    rules: {
+      rule: string
+      layer: string
+      /** False when the layers it is about have no types: it says nothing about this code */
+      applies: boolean
+      /** All violations; the list holds the heaviest 50 */
+      count: number
+      violations: { from: RuleTypeRef; to: RuleTypeRef; kind: string; weight: number }[]
+    }[]
+    /** Types in no layer: no rule applies to them */
+    unassigned: number
+  }
+}
+
+const architectureUrl = (sourceId: number) => `/api/sources/${sourceId}/architecture`
+
+export const architecture = {
+  get: (sourceId: number) => request<ArchitectureView>(architectureUrl(sourceId)),
+  /** Rejected with the reason when the rules cannot be read */
+  save: (sourceId: number, rules: string) =>
+    request<ArchitectureView>(architectureUrl(sourceId), { method: 'PUT', body: JSON.stringify({ rules }) }),
+  reset: (sourceId: number) => request<ArchitectureView>(architectureUrl(sourceId), { method: 'DELETE' }),
+}

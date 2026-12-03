@@ -3,7 +3,9 @@ import type { Core } from 'cytoscape'
 import cytoscape from '../cytoscapeSetup'
 import {
   api,
+  architecture,
   getOverview,
+  type ArchitectureView,
   type ChainStep,
   type Overview,
   type OverviewView,
@@ -82,6 +84,7 @@ export default function OverviewPanel({ source, theme, onAsk, onSourcesChanged }
           }}
         />
       )}
+      {view.metrics.types > 0 && <ArchitectureRules source={source} onAsk={onAsk} />}
       <Structure view={view} source={source} onAsk={onAsk} />
     </main>
   )
@@ -546,6 +549,211 @@ function ErDiagram({
   }, [selected])
 
   return <div className="er-diagram" ref={container} aria-label="Data model diagram" role="img" />
+}
+
+/**
+ * The repository's architecture rules and the code that breaks them. The rules are YAML the owner can edit here;
+ * until then the defaults apply. They are checked against the code graph whenever they are shown.
+ */
+function ArchitectureRules({ source, onAsk }: { source: RepoSource; onAsk: (q: string) => void }) {
+  const key = `${source.id}|${source.graphBuiltAt}|${source.indexedAt}`
+  const [loaded, setLoaded] = useState<{ key: string; view: ArchitectureView | null; error: string | null } | null>(null)
+  const [draft, setDraft] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    architecture
+      .get(source.id)
+      .then((view) => !cancelled && setLoaded({ key, view, error: null }))
+      .catch((e: Error) => !cancelled && setLoaded({ key, view: null, error: e.message }))
+    return () => {
+      cancelled = true
+    }
+  }, [key, source.id])
+
+  const current = loaded?.key === key ? loaded : null
+  if (!current) return null
+  if (current.error || !current.view) {
+    return (
+      <section className="overview-section">
+        <h3>Architecture rules</h3>
+        <p className="error">{current.error}</p>
+      </section>
+    )
+  }
+  const view = current.view
+  const applicable = view.report.rules.filter((r) => r.applies)
+  const kept = applicable.filter((r) => r.count === 0).length
+
+  const run = async (action: () => Promise<ArchitectureView>) => {
+    setSaving(true)
+    setSaveError(null)
+    try {
+      const next = await action()
+      setLoaded({ key, view: next, error: null })
+      setDraft(null)
+    } catch (e) {
+      setSaveError((e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="overview-section">
+      <div className="section-head">
+        <h3>
+          Architecture rules{' '}
+          {applicable.length > 0 && (
+            <span className="sources-count">
+              {kept}/{applicable.length} kept
+            </span>
+          )}
+        </h3>
+        {draft === null && (
+          <button className="ghost-button" onClick={() => setDraft(view.rules)}>
+            Edit rules
+          </button>
+        )}
+      </div>
+      <p className="muted-note">
+        {view.custom
+          ? `This repository's own rules, saved ${view.updatedAt ? timeAgo(view.updatedAt) : ''}.`
+          : 'The default rules: lower layers must not depend on higher ones. Edit them to describe this repository.'}
+      </p>
+
+      <div className="chips" aria-label="Layers">
+        {view.report.layers.map((layer) => (
+          <span key={layer.name} className="chip outline" title={layer.patterns.join(', ')}>
+            {layer.name} <strong>{layer.types}</strong>
+          </span>
+        ))}
+        {view.report.unassigned > 0 && (
+          <span className="chip outline muted" title="Types no layer pattern matches; no rule applies to them">
+            no layer <strong>{view.report.unassigned}</strong>
+          </span>
+        )}
+      </div>
+
+      {draft !== null && (
+        <form
+          className="rules-editor"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void run(() => architecture.save(source.id, draft))
+          }}
+        >
+          <label htmlFor={`rules-${source.id}`} className="section-label">
+            Rules (YAML)
+          </label>
+          <textarea
+            id={`rules-${source.id}`}
+            className="mono"
+            value={draft}
+            spellCheck={false}
+            rows={Math.min(24, Math.max(10, draft.split('\n').length + 1))}
+            onChange={(event) => setDraft(event.target.value)}
+            aria-describedby={saveError ? `rules-error-${source.id}` : undefined}
+          />
+          {saveError && (
+            <p className="error" id={`rules-error-${source.id}`} role="alert">
+              {saveError}
+            </p>
+          )}
+          <div className="editor-actions">
+            <button className="ghost-button primary" type="submit" disabled={saving}>
+              {saving ? 'Checking…' : 'Save and check'}
+            </button>
+            <button
+              className="ghost-button"
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setDraft(null)
+                setSaveError(null)
+              }}
+            >
+              Cancel
+            </button>
+            {view.custom && (
+              <button
+                className="ghost-button"
+                type="button"
+                disabled={saving}
+                onClick={() => void run(() => architecture.reset(source.id))}
+              >
+                Back to the defaults
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+
+      {view.report.rules.length === 0 ? (
+        <p className="muted-note">No rules yet: add some under "rules:".</p>
+      ) : (
+        <ul className="rule-list">
+          {view.report.rules.map((result) => (
+            <li key={result.rule} className={!result.applies ? 'idle' : result.count > 0 ? 'broken' : 'kept'}>
+              {!result.applies ? (
+                <div className="rule-head" title="None of this code is in the layers this rule is about">
+                  <span className="rule-status idle" aria-label="Does not apply">
+                    –
+                  </span>
+                  <span className="mono">{result.rule}</span>
+                  <span className="muted-note">no types in these layers</span>
+                </div>
+              ) : result.count === 0 ? (
+                <div className="rule-head">
+                  <span className="rule-status ok" aria-label="Kept">
+                    ✓
+                  </span>
+                  <span className="mono">{result.rule}</span>
+                </div>
+              ) : (
+                <details>
+                  <summary className="rule-head">
+                    <span className="rule-status broken" aria-label={`${result.count} violations`}>
+                      {result.count}
+                    </span>
+                    <span className="mono">{result.rule}</span>
+                  </summary>
+                  <ul className="violations">
+                    {result.violations.map((v) => (
+                      <li key={`${v.from.fqn}>${v.to.fqn}>${v.kind}`}>
+                        <span className="mono">
+                          <strong>{v.from.name}</strong> {v.kind} <strong>{v.to.name}</strong>
+                        </span>
+                        <span className="match-badge">{v.to.layer}</span>
+                        <FileRef source={source} path={v.from.path} line={v.from.line} />
+                        <button
+                          className="icon-button"
+                          title="Ask how to fix this"
+                          onClick={() =>
+                            onAsk(
+                              `The architecture rule "${result.rule}" is broken: ${v.from.name} ${v.kind} ${v.to.name}. ` +
+                                `Where does ${v.from.name} depend on ${v.to.name}, and how could it be changed to keep the rule?`,
+                            )
+                          }
+                        >
+                          <ChatIcon />
+                        </button>
+                      </li>
+                    ))}
+                    {result.count > result.violations.length && (
+                      <li className="muted-note">…and {result.count - result.violations.length} more</li>
+                    )}
+                  </ul>
+                </details>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
 }
 
 function Structure({ view, source, onAsk }: { view: OverviewView; source: RepoSource; onAsk: (q: string) => void }) {

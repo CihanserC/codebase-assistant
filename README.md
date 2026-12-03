@@ -29,6 +29,7 @@ Point it at a Git repository or a local folder. It indexes the code (Java, Kotli
 - **Cited answers:** every answer lists its sources with file path, line range, symbol and similarity score. Citations like `[2]` are clickable and open the snippet with line numbers, plus an "Open on GitHub/GitLab" link to the exact lines.
 - **Code graph for six languages:** an interactive map of the types (extends / implements / uses) or of the packages of Java, Kotlin, C#, TypeScript, JavaScript and Python, in a layered folder diagram with categories, nested boxes and one arrow per pair of boxes (or as a force-directed map), with search, dependency direction and depth, dependency-cycle detection, an optional view of test classes, right-drag panning and a lock for rearranging nodes. Files without classes (React components, scripts, function libraries) appear as module nodes. "Show in graph" jumps from a cited source to its type, and "Explain" asks the assistant about the selected node.
 - **Repository overview:** an **Overview** tab that shows what a repository is made of, read from its files while indexing: languages, build files and frameworks, infrastructure from Compose files, entry points, the HTTP endpoints (Spring, JAX-RS, Express, NestJS, FastAPI, Flask, Django, ASP.NET, Gin/Echo), each with its route through the code (controller -> service -> repository -> entity), and the data model (JPA, SQL, Django, SQLAlchemy, Prisma, Entity Framework) as a table and an entity-relationship diagram. Structure metrics from the code graph point at the types most used, most dependent and largest, the coupling of each package and the cycles between packages. The overview is also indexed as one more chunk, so "what does this project use?" can be answered.
+- **Architecture rules:** layers (by type name, package or path) and rules such as `repository must not use controller, service` or `controller may only use service, entity`, written in YAML and edited in the Overview tab. They are checked against the code graph, with every breaking reference and a link to it. Until a repository has its own rules, defaults keep lower layers from depending on higher ones, and ask controllers to go through services only where the repository has services.
 - **Layered guardrails:** prompt-injection attempts are blocked, and off-topic questions ("What is the capital of Turkey?") are rejected instead of being answered from the model's general knowledge.
 - **Scoped search:** ask across all repositories or just one.
 - **Follow-up questions:** "and where is it saved?" is rewritten into a standalone question from the last turns before the search, and the answer shows what was searched for.
@@ -123,6 +124,22 @@ The Overview tab is built from conventions, not from the LLM, so it is ready wit
 An endpoint's route starts at its handler's type and follows the code graph: the types it uses, and from an interface to the classes that implement it, up to three steps deep, stopping at entities. The graph only knows that `OwnerController` uses both `OwnerRepository` and `PetTypeRepository`, so the first step is narrowed by reading the handler method itself (Java, Kotlin, C#, TypeScript, JavaScript): the fields it calls (`owners.save(owner)` with a field `OwnerRepository owners`), its parameter types and the types it names. Deeper steps are type-level. The routes are also written into the overview chunk (`POST /owners/new -> OwnerController#processCreationForm -> OwnerRepository -> Owner`), so the chat can answer "what does this endpoint touch?".
 
 The structure metrics use Robert C. Martin's package metrics on the code graph: afferent (Ca) and efferent (Ce) coupling, instability `I = Ce / (Ca + Ce)`, abstractness `A` and the distance from the main sequence `D = |A + I - 1|`. Package cycles are the strongly connected components of the package graph. A repository indexed before the overview existed gets one from **Rebuild graph**, without re-embedding.
+
+### Architecture rules as plain sentences
+A rule set names layers by patterns and states what they may use:
+
+```yaml
+layers:
+  entity: ["@entity"]                       # the overview's data model
+  controller: ["*Controller", "**/routes/**"]
+  service: ["*Service", "com.shop.service.**"]
+  repository: ["*Repository", "*Dao"]
+rules:
+  - repository must not use controller, service
+  - controller may only use service, entity
+```
+
+A type belongs to the first layer with a matching pattern: a pattern with a `/` matches the file's path, one with a `.` the package, any other the type name. Every edge of the code graph (uses, extends, implements) that starts in a layer is held against that layer's rules; types in no layer are left alone, so a rule set can describe only the part of a repository that has layers. A rule about a layer with no types is shown as not applying rather than as kept. The rules are stored per repository and checked on every request, so changing them needs no re-index; unreadable rules are rejected with the reason.
 
 ### Similarity is not relevance: layered guardrails
 Measuring top similarity scores on the indexed Spring PetClinic repo showed something surprising:
@@ -273,6 +290,7 @@ An answer that hits one of the limits ends with a short note saying so.
 | `GET` | `/api/sources/{id}/graph?mode=types&tests=false` | Code graph; `mode` is `types` or `packages` |
 | `GET` | `/api/sources/{id}/graph/locate?path=...` | The types declared in a file |
 | `POST` | `/api/sources/{id}/graph/rebuild` | Build the graph again from the files, without re-embedding (`409` while indexing) |
+| `GET`, `PUT`, `DELETE` | `/api/sources/{id}/architecture` | The architecture rules in effect and their violations; `PUT {"rules": "<yaml>"}` saves the repository's own rules (`400` with the reason when they cannot be read), `DELETE` goes back to the defaults |
 | `GET` | `/api/sources/{id}/overview` | Languages, frameworks, entry points, endpoints and data model (`overview` is `null` until indexed or rebuilt), plus structure metrics from the code graph |
 | `GET` | `/api/info` | The active chat model and whether it runs locally |
 | `GET` | `/actuator/health`, `/actuator/metrics`, `/actuator/prometheus` | Health and metrics |
@@ -313,6 +331,7 @@ backend/src/main/java/dev/codebase/assistant/
 │   └── chunking/    # Java (AST), Markdown, OpenAPI and plain-text chunkers
 ├── graph/           # Code graph: one extractor per language, resolution, storage, graph API
 ├── overview/        # Repository overview: stack, endpoints, data model, structure metrics
+├── architecture/    # Architecture rules: layers, rules in YAML, checks against the code graph
 └── chat/            # RAG: hybrid retrieval, guardrails, prompt, answer limits, streaming
 backend/src/main/resources/prompts/   # Versioned prompts
 frontend/src/                         # React UI (sources sidebar, chat, overview, graph)
@@ -342,8 +361,9 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Model info:** local versus hosted model detection for `/api/info`.
 - **Answer limits:** token, repetition and time limits on a streamed answer.
 - **Code graph (Java):** inheritance and uses resolved through imports and the same package, nested types, edge weights, test classes, unparsable files.
+- **Architecture rules:** parsing and its error messages, layers by name, package, path and entity (the first match wins), path and package globs, "must not use" and "may only use", rules about empty layers, and the defaults.
 - **Overview:** frameworks from build files, endpoints with class-level prefixes in several frameworks, the types a handler method uses (Spring, NestJS, Kotlin expression bodies) and endpoint routes through a graph (interfaces to implementations, repeated types, cycles), entities and their relations, entry points, and the package metrics and cycles of a small graph.
-- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it, and only changed files reach the embedding model) and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
+- **Integration (`IndexingIT`):** the whole application against a real PostgreSQL with pgvector, with a deterministic fake embedding model instead of Ollama. It indexes folders through the REST API and checks the schema, the stored graph and overview, the full-text search for a named method, re-indexing (the old run is replaced, a failed run keeps it, and only changed files reach the embedding model), architecture rules through the API (defaults, own rules, a rejected rule set, back to the defaults) and deletion. One test indexes a large and a small repository and searches only the small one: it fails without pgvector's iterative index scans, which would return nothing.
 - **Code graph (Kotlin, C#, TypeScript, JavaScript, Python):** a small project per language, with relative imports, barrel files, nested classes, module nodes, test-file detection, comment and string blanking, and minified or vendored files.
 
 ## Retrieval evaluation
@@ -374,6 +394,7 @@ The hybrid search only changes questions that name identifiers: "Where is `findP
 - [x] Follow-up questions and graph-aware context
 - [x] Repository overview: stack, endpoints, data model and structure metrics
 - [x] The route of each endpoint through the code: controller -> service -> repository -> entity
+- [x] Architecture rules with a report of the references that break them
 - [ ] Grafana dashboard for the metrics
 - [ ] Code graph for Go, Rust, PHP, Ruby and Swift, and for Kotlin files with only top-level functions
 

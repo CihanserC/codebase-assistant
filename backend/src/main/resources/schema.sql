@@ -52,3 +52,10 @@ CREATE TABLE IF NOT EXISTS repo_overview (
     data      JSONB       NOT NULL,
     built_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Architecture rules a repository's owner wrote (YAML, see RuleSet); without a row the defaults apply
+CREATE TABLE IF NOT EXISTS architecture_rules (
+    source_id  BIGINT      PRIMARY KEY REFERENCES repo_source (id) ON DELETE CASCADE,
+    rules      TEXT        NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
