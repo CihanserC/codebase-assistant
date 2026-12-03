@@ -27,7 +27,8 @@ class ChatMetricsTest {
 		ChatClient.Builder builder = mock(ChatClient.Builder.class);
 		when(builder.build()).thenReturn(mock(ChatClient.class));
 		ByteArrayResource prompt = new ByteArrayResource("prompt".getBytes(StandardCharsets.UTF_8));
-		return new ChatService(builder, retriever, new AnswerLimits(100, 10), meters, 0.1, prompt, prompt, "test");
+		return new ChatService(builder, retriever, new GraphContext(null, 0), new AnswerLimits(100, 10), meters, 0.1,
+				prompt, prompt, prompt, 3, "test");
 	}
 
 	private double rejections(String reason) {

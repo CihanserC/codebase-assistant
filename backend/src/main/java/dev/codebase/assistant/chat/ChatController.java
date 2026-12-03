@@ -6,6 +6,7 @@ import dev.codebase.assistant.chat.ChatService.AnswerStream;
 import dev.codebase.assistant.chat.ChatService.ChatAnswer;
 import dev.codebase.assistant.chat.ChatService.ChatRequest;
 import dev.codebase.assistant.chat.ChatService.SourceRef;
+import dev.codebase.assistant.chat.ChatService.Turn;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -22,11 +23,18 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/chat")
 public class ChatController {
 
-	public record AskRequest(@NotBlank @Size(max = 2000) String question, Long sourceId) {
+	/** @param history earlier turns of the conversation, oldest first; the service keeps only the last few */
+	public record AskRequest(@NotBlank @Size(max = 2000) String question, Long sourceId,
+			@Size(max = 20) List<@Valid HistoryTurn> history) {
+	}
+
+	public record HistoryTurn(@Size(max = 4000) String question, @Size(max = 20000) String answer) {
 	}
 
 	/** Server-sent events of {@link #stream}: one "meta", many "token", one "done". */
-	public record StreamMeta(List<SourceRef> sources, boolean grounded, String guard, String promptVersion) {
+	/** @param searchQuery the standalone question a follow-up was searched as; null when it was searched as asked */
+	public record StreamMeta(List<SourceRef> sources, boolean grounded, String guard, String promptVersion,
+			String searchQuery) {
 	}
 
 	public record StreamToken(String text) {
@@ -43,7 +51,7 @@ public class ChatController {
 
 	@PostMapping
 	public ChatAnswer ask(@Valid @RequestBody AskRequest request) {
-		return chatService.ask(new ChatRequest(request.question().trim(), request.sourceId()));
+		return chatService.ask(toChatRequest(request));
 	}
 
 	/**
@@ -53,12 +61,19 @@ public class ChatController {
 	@PostMapping(path = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
 	public Flux<ServerSentEvent<Object>> stream(@Valid @RequestBody AskRequest request) {
 		long started = System.currentTimeMillis();
-		AnswerStream answer = chatService.askStream(new ChatRequest(request.question().trim(), request.sourceId()));
+		AnswerStream answer = chatService.askStream(toChatRequest(request));
 		return Flux.concat(
 				Flux.just(event("meta",
-						new StreamMeta(answer.sources(), answer.grounded(), answer.guard(), answer.promptVersion()))),
+						new StreamMeta(answer.sources(), answer.grounded(), answer.guard(), answer.promptVersion(),
+								answer.searchQuery()))),
 				answer.tokens().map(token -> event("token", new StreamToken(token))),
 				Flux.defer(() -> Flux.just(event("done", new StreamDone(System.currentTimeMillis() - started)))));
+	}
+
+	private static ChatRequest toChatRequest(AskRequest request) {
+		List<Turn> history = request.history() == null ? List.of()
+				: request.history().stream().map(turn -> new Turn(turn.question(), turn.answer())).toList();
+		return new ChatRequest(request.question().trim(), request.sourceId(), history);
 	}
 
 	private static ServerSentEvent<Object> event(String name, Object data) {

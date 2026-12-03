@@ -1323,6 +1323,17 @@ kbd {
   font-size: 12px;
 }
 
+/* The standalone question a follow-up was searched as */
+.search-query {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.search-query q {
+  color: var(--text);
+}
+
 .thinking {
   display: inline-flex;
   align-items: center;

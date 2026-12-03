@@ -1,0 +1,26 @@
+{
+  "repository": "https://github.com/spring-projects/spring-petclinic.git",
+  "description": "Questions about Spring PetClinic and the files that answer them. A question counts as found when any of its expected files is among the retrieved chunks.",
+  "questions": [
+    { "question": "How is a new owner validated and saved?", "expected": ["owner/OwnerController.java"] },
+    { "question": "What does processCreationForm do?", "expected": ["owner/OwnerController.java"] },
+    { "question": "Where are owners searched by last name?", "expected": ["owner/OwnerRepository.java", "owner/OwnerController.java"] },
+    { "question": "Which fields does an owner have and how are they validated?", "expected": ["owner/Owner.java"] },
+    { "question": "Which class represents a pet and its birth date?", "expected": ["owner/Pet.java"] },
+    { "question": "What checks are done when a pet is added?", "expected": ["owner/PetValidator.java", "owner/PetController.java"] },
+    { "question": "How is a pet type parsed from the form?", "expected": ["owner/PetTypeFormatter.java"] },
+    { "question": "How is a visit for a pet booked?", "expected": ["owner/VisitController.java"] },
+    { "question": "Where does the list of veterinarians come from?", "expected": ["vet/VetController.java", "vet/VetRepository.java"] },
+    { "question": "How are the specialties of a vet stored?", "expected": ["vet/Vet.java", "vet/Specialty.java"] },
+    { "question": "Why is the vets list cached and where is the cache set up?", "expected": ["system/CacheConfiguration.java", "vet/VetRepository.java"] },
+    { "question": "Which entity holds the id that every other entity shares?", "expected": ["model/BaseEntity.java"] },
+    { "question": "How does the application trigger an error page on purpose?", "expected": ["system/CrashController.java"] },
+    { "question": "How do I run this project with MySQL?", "expected": ["application-mysql.properties", "README.md", "docker-compose.yml"] },
+    { "question": "How is the application deployed to Kubernetes?", "expected": ["k8s/petclinic.yml", "k8s/db.yml"] },
+    { "question": "How is the language of the user interface chosen?", "expected": ["system/WebConfiguration.java"] },
+    { "question": "What does populatePetTypes provide to the pet form?", "expected": ["owner/PetController.java"] },
+    { "question": "Where is findPetTypes defined?", "expected": ["owner/PetTypeRepository.java"] },
+    { "question": "What does loadPetWithVisit do before a visit form is shown?", "expected": ["owner/VisitController.java"] },
+    { "question": "Which view does showVetList return?", "expected": ["vet/VetController.java"] }
+  ]
+}

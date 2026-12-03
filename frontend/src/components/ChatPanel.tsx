@@ -21,6 +21,9 @@ interface Message {
 
 const STORAGE_KEY = 'codebase-assistant.chat'
 
+/** Earlier turns sent with a question; "New chat" starts without them */
+const HISTORY_TURNS = 3
+
 const EXAMPLES = [
   { title: 'Architecture', question: 'What are the main components of this project and how do they fit together?' },
   { title: 'API', question: 'Which REST endpoints does this project expose?' },
@@ -102,6 +105,11 @@ export function ChatPanel({ sourceId, scopeName, repos, model, bandSlot, hidden,
   async function ask(text: string, scope = { sourceId, scopeName }) {
     if (!text.trim() || busy) return
     const id = crypto.randomUUID()
+    // The last answered turns in the same scope, so "and where is it saved?" can be understood
+    const history = messages
+      .filter((m) => m.status === 'done' && m.answer?.grounded && m.sourceId === scope.sourceId)
+      .slice(-HISTORY_TURNS)
+      .map((m) => ({ question: m.question, answer: m.answer?.text ?? '' }))
     setQuestion('')
     pinnedToBottom.current = true
     setMessages((all) => [...all, { id, question: text.trim(), ...scope, status: 'searching' }])
@@ -112,6 +120,7 @@ export function ChatPanel({ sourceId, scopeName, repos, model, bandSlot, hidden,
       await api.askStream(
         text.trim(),
         scope.sourceId,
+        history,
         {
           onMeta: (meta) =>
             update(id, (m) => ({ ...m, status: 'streaming', answer: { text: '', ...meta } })),

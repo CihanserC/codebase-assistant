@@ -1,0 +1,64 @@
+name: Retrieval evaluation
+
+# Indexes Spring PetClinic with the real embedding model and measures whether the search finds the files that answer
+# the questions in eval/petclinic.json (vector vs. hybrid). It takes about 15 minutes on a CPU runner, so it runs
+# weekly and on demand instead of on every push. No chat model is needed: only the search is measured.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Start PostgreSQL and Ollama
+        run: docker compose up -d --wait postgres ollama
+
+      - name: Pull the embedding model
+        run: docker exec assistant-ollama ollama pull nomic-embed-text
+
+      - name: Start the backend
+        working-directory: backend
+        env:
+          # The chat model is never called by /api/search, so it is not downloaded
+          SPRING_AI_OLLAMA_INIT_PULL_MODEL_STRATEGY: never
+        run: |
+          chmod +x mvnw
+          ./mvnw -B -q -DskipTests package
+          nohup java -jar target/*.jar > backend.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf localhost:8080/actuator/health && exit 0; sleep 2; done
+          cat backend.log; exit 1
+
+      - name: Index Spring PetClinic
+        run: |
+          id=$(curl -sf -X POST localhost:8080/api/sources -H 'Content-Type: application/json' \
+            -d '{"location":"https://github.com/spring-projects/spring-petclinic.git"}' | jq .id)
+          for i in $(seq 1 240); do
+            status=$(curl -sf localhost:8080/api/sources | jq -r ".[] | select(.id == $id) | .status")
+            echo "status: $status"
+            [ "$status" = READY ] && exit 0
+            [ "$status" = FAILED ] && { cat backend/backend.log; exit 1; }
+            sleep 10
+          done
+          exit 1
+
+      - name: Evaluate
+        run: |
+          # The report is written before the threshold is checked, so it lands in the summary either way
+          status=0
+          python3 -I eval/evaluate.py --question-set eval/petclinic.json --min-hit-rate 0.75 --markdown report.md \
+            || status=$?
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status

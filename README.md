@@ -30,6 +30,8 @@ Point it at a Git repository or a local folder. It indexes the code (Java, Kotli
 - **Code graph for six languages:** an interactive map of the types (extends / implements / uses) or of the packages of Java, Kotlin, C#, TypeScript, JavaScript and Python, in a layered folder diagram with categories, nested boxes and one arrow per pair of boxes (or as a force-directed map), with search, dependency direction and depth, dependency-cycle detection, an optional view of test classes, right-drag panning and a lock for rearranging nodes. Files without classes (React components, scripts, function libraries) appear as module nodes. "Show in graph" jumps from a cited source to its type, and "Explain" asks the assistant about the selected node.
 - **Layered guardrails:** prompt-injection attempts are blocked, and off-topic questions ("What is the capital of Turkey?") are rejected instead of being answered from the model's general knowledge.
 - **Scoped search:** ask across all repositories or just one.
+- **Follow-up questions:** "and where is it saved?" is rewritten into a standalone question from the last turns before the search, and the answer shows what was searched for.
+- **Graph-aware context:** the types the found code extends or uses most (`OwnerController` → `OwnerRepository`) are added to the context through the code graph, marked as *related*.
 - **Versioned prompts:** prompts are files, and every answer reports which prompt version produced it.
 - **Local or hosted model:** answers come from a local model by default; one setting switches the chat model to OpenAI (or any OpenAI-compatible server) or Anthropic for answers in seconds. The embeddings and the index always stay local.
 - **Metrics:** answer latency, time to first token, retrieval time and guard rejections as Micrometer metrics, with a Prometheus endpoint.
@@ -236,6 +238,9 @@ All settings are in [`backend/src/main/resources/application.properties`](backen
 | `assistant.prompt.system` | `prompts/system-v3.st` | Answer prompt |
 | `assistant.prompt.version` | `system-v3` | Prompt version reported with every answer |
 | `assistant.prompt.topic-guard` | `prompts/topic-guard-v2.st` | Off-topic / attack classifier prompt |
+| `assistant.prompt.condense` | `prompts/condense-v1.st` | Rewrites a follow-up question into a standalone one |
+| `assistant.chat.history-turns` | `3` | Earlier turns a follow-up is read with (`0` = every question stands alone) |
+| `assistant.retrieval.graph-neighbors` | `2` | Related types added through the code graph (`0` = off) |
 | `assistant.answer.max-tokens` | `1024` | Maximum length of an answer |
 | `assistant.answer.temperature` | `0.1` | Sampling temperature of the answer (for every model) |
 | `assistant.answer.timeout-seconds` | `180` | An answer still being generated after this is stopped |
@@ -321,11 +326,27 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - **Hybrid retrieval:** identifier extraction from questions, and Reciprocal Rank Fusion.
 - **Prompt guard:** 41 cases, both injection attempts that must be blocked and legitimate code questions ("how does the linter ignore these rules?") that must pass.
 - **Chat service:** prompt construction, tag neutralization and the canary leak check.
+- **Follow-up questions:** which turns are used, injected turns dropped, the fallback when a rewrite is unusable, and the tagged history in both prompts.
 - **Metrics:** every guardrail rejection and the latency of rejected questions are counted, on both endpoints.
 - **Model info:** local versus hosted model detection for `/api/info`.
 - **Answer limits:** token, repetition and time limits on a streamed answer.
 - **Code graph (Java):** inheritance and uses resolved through imports and the same package, nested types, edge weights, test classes, unparsable files.
 - **Code graph (Kotlin, C#, TypeScript, JavaScript, Python):** a small project per language, with relative imports, barrel files, nested classes, module nodes, test-file detection, comment and string blanking, and minified or vendored files.
+
+## Retrieval evaluation
+
+[`eval/petclinic.json`](eval/petclinic.json) holds 20 questions about Spring PetClinic, each with the files that answer it. [`eval/evaluate.py`](eval/evaluate.py) asks `/api/search` every question with the vector search and with the hybrid search, and reports how often the first chunk (hit@1) or any retrieved chunk (hit@k) comes from an expected file, and the mean reciprocal rank. Only the search is measured, so no chat model is needed.
+
+```bash
+python eval/evaluate.py --question-set eval/petclinic.json   # against http://localhost:8080
+```
+
+| Mode | hit@1 | hit@k | MRR |
+|---|---|---|---|
+| vector | 50% | 85% | 0.63 |
+| hybrid | 55% | 85% | 0.66 |
+
+The hybrid search only changes questions that name identifiers: "Where is `findPetTypes` defined?" moves from rank 2 to rank 1. The [Retrieval evaluation](.github/workflows/retrieval-eval.yml) workflow indexes PetClinic with the real embedding model and runs the evaluation weekly and on demand (about 15 minutes on a CPU runner), failing below a hybrid hit@k of 75%.
 
 ## Roadmap
 
@@ -336,7 +357,8 @@ Both run in GitHub Actions on every push, together with a build of the Docker im
 - [x] One-command start with Docker Compose
 - [x] Hosted chat model profiles (OpenAI-compatible, Anthropic) for fast answers
 - [x] Metrics for latency and guard rejections
-- [ ] Evaluation set (question → expected file) with retrieval hit rate for vector vs. hybrid search, measured in CI
+- [x] Evaluation set (question → expected file) with retrieval hit rate for vector vs. hybrid search, measured in CI
+- [x] Follow-up questions and graph-aware context
 - [ ] Grafana dashboard for the metrics
 - [ ] Code graph for Go, Rust, PHP, Ruby and Swift, and for Kotlin files with only top-level functions
 

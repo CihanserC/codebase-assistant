@@ -41,7 +41,10 @@ public class HybridRetriever {
 	/** How a chunk was found. */
 	public enum Match {
 
-		SEMANTIC, KEYWORD, BOTH
+		SEMANTIC, KEYWORD, BOTH,
+
+		/** Not found by the search: a type related to a found one, added through the code graph. */
+		GRAPH
 
 	}
 
