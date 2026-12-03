@@ -370,8 +370,10 @@ export interface Impact {
   callees: CallStep
   /** HTTP endpoints whose handlers' calls lead to the method */
   endpoints: { method: string; path: string; handler: string; file: string; line: number }[]
-  /** Test methods whose calls lead to it */
+  /** Test methods whose calls lead to it, or whose HTTP requests reach one of those endpoints */
   tests: MethodRef[]
+  /** The requests (MockMvc and the like) by which tests reach those endpoints */
+  requests: { test: string; method: string; path: string; line: number }[]
 }
 
 export const calls = {

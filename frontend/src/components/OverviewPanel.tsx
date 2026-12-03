@@ -743,6 +743,14 @@ function Calls({ source, onAsk }: { source: RepoSource; onAsk: (q: string) => vo
                       .map((t) => `${t.type}.${t.name}`)
                       .join(', ')}${current.value.tests.length > 4 ? ', …' : ''}`}
               </p>
+              {current.value.requests.length > 0 && (
+                <p className="muted-note">
+                  {(() => {
+                    const count = new Set(current.value.requests.map((r) => r.test)).size
+                    return `${count} of them ${count === 1 ? 'sends' : 'send'} a request to an endpoint (MockMvc and the like)`
+                  })()}
+                </p>
+              )}
             </div>
           </div>
 

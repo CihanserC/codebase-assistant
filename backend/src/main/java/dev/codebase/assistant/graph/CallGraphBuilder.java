@@ -50,8 +50,28 @@ public class CallGraphBuilder {
 	public record MethodOverride(String method, String overridden) {
 	}
 
-	public record CallGraph(List<Method> methods, List<Call> calls, List<MethodOverride> overrides) {
+	/**
+	 * An HTTP request a test method sends to the application (MockMvc and the like): it reaches an endpoint without
+	 * calling its handler. {@code path} is as written, with {@code {}} for what was concatenated in.
+	 *
+	 * @param line the line of the request, in the caller's file
+	 */
+	public record Request(String caller, String method, String path, int line) {
 	}
+
+	public record CallGraph(List<Method> methods, List<Call> calls, List<MethodOverride> overrides,
+			List<Request> requests) {
+
+		public CallGraph(List<Method> methods, List<Call> calls, List<MethodOverride> overrides) {
+			this(methods, calls, overrides, List.of());
+		}
+
+	}
+
+	private record RawRequest(MethodInfo caller, String method, String path, int line) {
+	}
+
+	private final List<RawRequest> requests = new ArrayList<>();
 
 	private final GraphBuilder types;
 
@@ -99,6 +119,55 @@ public class CallGraphBuilder {
 		}
 	}
 
+	/**
+	 * Adds a file, and for a test file the HTTP requests its methods send, read from its text. A request inside a
+	 * method nested in another (a lambda's class) counts for the innermost one.
+	 */
+	public void add(FileCalls file, String content) {
+		add(file);
+		if (content == null || file.methods().isEmpty() || !GraphBuilder.isTestPath(file.methods().get(0).path())) {
+			return;
+		}
+		List<Integer> lineStarts = new ArrayList<>(List.of(0));
+		for (int i = 0; i < content.length(); i++) {
+			if (content.charAt(i) == '\n') {
+				lineStarts.add(i + 1);
+			}
+		}
+		Map<Integer, MethodInfo> byLine = new HashMap<>();
+		for (MethodInfo method : file.methods()) {
+			if (context(method) == null || method.startLine() < 1 || method.endLine() < method.startLine()) {
+				continue;
+			}
+			int from = lineStarts.get(Math.min(method.startLine(), lineStarts.size()) - 1);
+			int to = method.endLine() < lineStarts.size() ? lineStarts.get(method.endLine()) : content.length();
+			for (HttpRequests.Found found : HttpRequests.find(content.subSequence(from, to))) {
+				int line = lineOf(lineStarts, from + found.offset());
+				MethodInfo inner = byLine.get(line);
+				if (inner == null || inner.endLine() - inner.startLine() > method.endLine() - method.startLine()) {
+					byLine.put(line, method);
+					requests.removeIf(request -> request.line() == line && request.caller() == inner);
+					requests.add(new RawRequest(method, found.method(), found.path(), line));
+				}
+			}
+		}
+	}
+
+	private static int lineOf(List<Integer> lineStarts, int offset) {
+		int low = 0;
+		int high = lineStarts.size() - 1;
+		while (low < high) {
+			int middle = (low + high + 1) >>> 1;
+			if (lineStarts.get(middle) <= offset) {
+				low = middle;
+			}
+			else {
+				high = middle - 1;
+			}
+		}
+		return low + 1;
+	}
+
 	public CallGraph build() {
 		Map<String, Method> methods = new LinkedHashMap<>();
 		for (MethodInfo info : infos) {
@@ -121,7 +190,11 @@ public class CallGraphBuilder {
 			int newline = key.indexOf('\n');
 			callList.add(new Call(key.substring(0, newline), key.substring(newline + 1), value[0], value[1]));
 		});
-		return new CallGraph(List.copyOf(methods.values()), callList, overrides());
+		Set<Request> requestList = new LinkedHashSet<>();
+		for (RawRequest request : requests) {
+			requestList.add(new Request(id(request.caller()), request.method(), request.path(), request.line()));
+		}
+		return new CallGraph(List.copyOf(methods.values()), callList, overrides(), List.copyOf(requestList));
 	}
 
 	/** What a call reaches: a declared method, or a type whose inherited or implicit method (or constructor) it is. */
